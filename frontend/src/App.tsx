@@ -3,7 +3,9 @@ import KnowledgeGraph from '@/components/KnowledgeGraph';
 import OnboardingWizard from '@/components/OnboardingWizard';
 import ChatPanel from '@/components/ChatPanel';
 import ConfidenceScore from '@/components/ConfidenceScore';
+import Login from '@/components/Login';
 import { useLearnerStore } from '@/store/learnerStore';
+import { useAuthStore } from '@/store/authStore';
 
 function App() {
   // uiPhase/activeNodeId live in the persisted store (not local state) so a
@@ -15,6 +17,9 @@ function App() {
   const recommendedNextNodeId = useLearnerStore((s) => s.recommendedNextNodeId);
   const resetLearner = useLearnerStore((s) => s.resetLearner);
   const goToLesson = useLearnerStore((s) => s.goToLesson);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
+  const authUsername = useAuthStore((s) => s.username);
+  const logout = useAuthStore((s) => s.logout);
 
   // A click on the recommended node jumps straight into the lesson view,
   // mirroring "User clicks the Blue node" (SKILLS.md §4 step 6). Gated on
@@ -41,6 +46,10 @@ function App() {
     goToLesson(nextNodeId);
   }
 
+  if (!isAuthenticated) {
+    return <Login />;
+  }
+
   return (
     <div className="h-screen w-screen flex flex-col bg-background">
       <header className="flex items-center justify-between px-6 py-3 border-b border-border bg-white shrink-0">
@@ -50,6 +59,13 @@ function App() {
         </div>
         <div className="flex items-center gap-3">
           <ConfidenceScore />
+          <span className="text-xs text-muted-foreground">Logged in as {authUsername}</span>
+          <button
+            onClick={logout}
+            className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2"
+          >
+            Log out
+          </button>
           <button
             onClick={resetLearner}
             className="text-xs text-muted-foreground hover:text-foreground underline underline-offset-2"
