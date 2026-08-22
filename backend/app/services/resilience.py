@@ -13,6 +13,9 @@ from typing import Awaitable, TypeVar
 from fastapi import HTTPException
 
 from app.config import settings
+from app.logging_config import get_logger
+
+logger = get_logger(__name__)
 
 T = TypeVar("T")
 
@@ -21,18 +24,27 @@ TUTOR_ENGINE_TIMEOUT_SECONDS = settings.tutor_engine_timeout_seconds
 
 async def call_with_timeout(coro: Awaitable[T]) -> T:
     """Await `coro` with a hard 4.0s timeout. On timeout -> 504. On any
-    other exception from the engine -> 502. Never hangs past the timeout."""
+    other exception from the engine -> 502. Never hangs past the timeout.
+
+    Error details are intentionally generic to avoid leaking internal
+    implementation information to API consumers.
+    """
     try:
         return await asyncio.wait_for(coro, timeout=TUTOR_ENGINE_TIMEOUT_SECONDS)
     except asyncio.TimeoutError:
+        logger.warning("tutor_engine call timed out after %.1fs", TUTOR_ENGINE_TIMEOUT_SECONDS)
         raise HTTPException(
             status_code=504,
-            detail="tutor_engine timed out",
+            detail="The request timed out. Please try again.",
         )
     except HTTPException:
         raise
-    except Exception as exc:  # noqa: BLE001 - deliberately broad, see docstring
+    except Exception:
+        # Log the full exception internally but return a sanitised message
+        # to the client — never expose stack traces or internal error text.
+        logger.exception("tutor_engine call failed")
         raise HTTPException(
             status_code=502,
-            detail=f"tutor_engine error: {exc}",
+            detail="An internal error occurred. Please try again.",
         )
+

@@ -63,7 +63,6 @@ class Settings(BaseSettings):
         "http://127.0.0.1:5173",
         "https://hack2skill-promptwar-aug-g76a.vercel.app",
         "https://hack2skill-promptwar-aug.vercel.app",
-        "*"
     ]
     # Preview / hashed Vercel URLs (Origin: https://<project>-<hash>.vercel.app).
     cors_allow_origin_regex: str = r"https://([a-z0-9-]+\.)*vercel\.app"
@@ -86,6 +85,9 @@ class Settings(BaseSettings):
     # numbers with zero network dependency — flip via TUTOR_ENGINE=stub in
     # backend/.env as a judge-day fallback if Wi-Fi/API access is unreliable.
     tutor_engine: str = "langgraph"
+
+    # In-memory rate limiter: max requests per IP per minute.
+    rate_limit_rpm: int = 60
 
 
 @lru_cache
