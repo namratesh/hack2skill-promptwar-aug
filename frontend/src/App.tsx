@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import KnowledgeGraph from '@/components/KnowledgeGraph';
 import OnboardingWizard from '@/components/OnboardingWizard';
 import ChatPanel from '@/components/ChatPanel';
@@ -6,6 +6,12 @@ import ConfidenceScore from '@/components/ConfidenceScore';
 import Login from '@/components/Login';
 import { useLearnerStore } from '@/store/learnerStore';
 import { useAuthStore } from '@/store/authStore';
+import { isBackendReachable } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import { Sun, Moon } from 'lucide-react';
+import { AnimatePresence, motion } from 'framer-motion';
+
+const THEME_STORAGE_KEY = 'aether-theme';
 
 function App() {
   // uiPhase/activeNodeId live in the persisted store (not local state) so a
@@ -20,6 +26,30 @@ function App() {
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const authUsername = useAuthStore((s) => s.username);
   const logout = useAuthStore((s) => s.logout);
+
+  const leftPanelRef = useRef<HTMLElement>(null);
+
+  const [isDark, setIsDark] = useState(() => {
+    const stored = localStorage.getItem(THEME_STORAGE_KEY);
+    if (stored) return stored === 'dark';
+    return window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
+  });
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', isDark);
+    localStorage.setItem(THEME_STORAGE_KEY, isDark ? 'dark' : 'light');
+  }, [isDark]);
+
+  const [backendLive, setBackendLive] = useState<boolean | null>(null);
+  useEffect(() => {
+    isBackendReachable().then(setBackendLive);
+  }, []);
+
+  // Move focus into the left panel whenever its content swaps (onboarding ->
+  // lesson, or navigating between lesson nodes) so screen reader/keyboard
+  // users land on the new content instead of a stale focus target.
+  useEffect(() => {
+    leftPanelRef.current?.focus();
+  }, [uiPhase, activeNodeId]);
 
   // A click on the recommended node jumps straight into the lesson view,
   // mirroring "User clicks the Blue node" (SKILLS.md §4 step 6). Gated on
@@ -52,12 +82,28 @@ function App() {
 
   return (
     <div className="h-screen w-screen flex flex-col bg-background">
-      <header className="flex items-center justify-between px-6 py-3 border-b border-border bg-white shrink-0">
+      <header className="flex items-center justify-between px-6 py-3 border-b border-border bg-card shrink-0">
         <div className="flex items-center gap-2">
           <span className="text-lg font-bold tracking-tight text-foreground">Aether</span>
           <span className="text-xs text-muted-foreground">Adaptive Learning Intelligence</span>
         </div>
         <div className="flex items-center gap-3">
+          {backendLive !== null && (
+            <span
+              title={backendLive ? 'Connected to live backend' : 'Backend unreachable — showing demo content'}
+              aria-label={backendLive ? 'Connected to live backend' : 'Backend unreachable, showing demo content'}
+              className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground"
+            >
+              <span
+                className={cn(
+                  'w-1.5 h-1.5 rounded-full',
+                  backendLive ? 'bg-green-500' : 'bg-amber-500',
+                )}
+                aria-hidden="true"
+              />
+              {backendLive ? 'Live' : 'Demo content'}
+            </span>
+          )}
           <ConfidenceScore />
           <span className="text-xs text-muted-foreground">Logged in as {authUsername}</span>
           <button
@@ -72,16 +118,44 @@ function App() {
           >
             Reset demo
           </button>
+          <button
+            onClick={() => setIsDark((d) => !d)}
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+            className="p-1.5 rounded-full text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+          >
+            {isDark ? <Sun size={14} /> : <Moon size={14} />}
+          </button>
         </div>
       </header>
 
       <main className="flex-1 flex overflow-hidden">
-        <section className="w-[420px] shrink-0 border-r border-border bg-white overflow-hidden flex flex-col">
-          {uiPhase === 'onboarding' || !activeNodeId ? (
-            <OnboardingWizard onFinished={handleOnboardingFinished} />
-          ) : (
-            <ChatPanel nodeId={activeNodeId} onContinue={handleContinue} />
-          )}
+        <section
+          ref={leftPanelRef}
+          tabIndex={-1}
+          className="relative w-[420px] shrink-0 border-r border-border bg-card overflow-hidden outline-none"
+        >
+          {/* No `mode="wait"` here on purpose: ChatPanel's lesson fetch fires
+              in a useEffect on mount, so the incoming panel must mount
+              immediately (overlapping the outgoing panel's exit animation)
+              instead of waiting for it — otherwise the fetch, and the
+              skeleton loader, would visibly lag behind the click. */}
+          <AnimatePresence initial={false}>
+            <motion.div
+              key={uiPhase === 'onboarding' || !activeNodeId ? 'onboarding' : `lesson-${activeNodeId}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.25, ease: 'easeOut' }}
+              className="absolute inset-0 flex flex-col h-full"
+            >
+              {uiPhase === 'onboarding' || !activeNodeId ? (
+                <OnboardingWizard onFinished={handleOnboardingFinished} />
+              ) : (
+                <ChatPanel nodeId={activeNodeId} onContinue={handleContinue} />
+              )}
+            </motion.div>
+          </AnimatePresence>
         </section>
 
         <section className="flex-1 p-4 overflow-hidden">

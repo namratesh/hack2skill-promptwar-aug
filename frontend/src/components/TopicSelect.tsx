@@ -1,26 +1,29 @@
 import { useState } from 'react';
+import type { Question } from '@/types/api';
+import { onboardingStart } from '@/lib/api';
+import { DEMO_LEARNING_GOALS } from '@/lib/fallbackContent';
 import { useLearnerStore } from '@/store/learnerStore';
 import { cn } from '@/lib/utils';
 
 interface Props {
-  onSelected: () => void;
+  onSelected: (question: Question) => void;
 }
-
-const TOPIC_OPTIONS = [
-  'Neural Network Fundamentals',
-  'How models actually learn (gradient descent, backprop)',
-  'Optimizers & regularization',
-  'Not sure — diagnose me',
-];
 
 export default function TopicSelect({ onSelected }: Props) {
   const setLearningGoal = useLearnerStore((s) => s.setLearningGoal);
+  const resetLearner = useLearnerStore((s) => s.resetLearner);
   const [otherText, setOtherText] = useState('');
+  const [loading, setLoading] = useState(false);
 
-  function choose(goal: string) {
-    if (!goal.trim()) return;
-    setLearningGoal(goal.trim());
-    onSelected();
+  async function choose(goal: string) {
+    if (!goal.trim() || loading) return;
+    const trimmed = goal.trim();
+    setLoading(true);
+    resetLearner();
+    setLearningGoal(trimmed);
+    const res = await onboardingStart({ learning_goal: trimmed });
+    setLoading(false);
+    onSelected(res.question);
   }
 
   return (
@@ -36,13 +39,15 @@ export default function TopicSelect({ onSelected }: Props) {
       </h2>
 
       <div className="flex flex-col gap-3">
-        {TOPIC_OPTIONS.map((opt) => (
+        {DEMO_LEARNING_GOALS.map((opt) => (
           <button
             key={opt}
             onClick={() => choose(opt)}
+            disabled={loading}
             className={cn(
               'text-left px-4 py-3 rounded-lg border-2 transition-all text-sm font-medium',
-              'border-border bg-white hover:border-blue-300 hover:bg-blue-50/50',
+              'border-border bg-card hover:border-blue-300 hover:bg-blue-50/50',
+              loading && 'opacity-40',
             )}
           >
             {opt}
@@ -62,18 +67,23 @@ export default function TopicSelect({ onSelected }: Props) {
             onKeyDown={(e) => {
               if (e.key === 'Enter') choose(otherText);
             }}
+            disabled={loading}
             placeholder="Type what you'd like to learn…"
-            className="flex-1 px-4 py-3 rounded-lg border-2 border-border bg-white text-sm focus:outline-none focus:border-blue-500"
+            className="flex-1 px-4 py-3 rounded-lg border-2 border-border bg-card text-sm focus:outline-none focus:border-blue-500"
           />
           <button
             onClick={() => choose(otherText)}
-            disabled={!otherText.trim()}
+            disabled={!otherText.trim() || loading}
             className="px-4 py-3 rounded-lg bg-blue-600 text-white font-semibold text-sm shadow hover:bg-blue-700 transition-colors disabled:opacity-50"
           >
             Go
           </button>
         </div>
       </div>
+
+      {loading && (
+        <p className="mt-4 text-xs text-muted-foreground animate-pulse">Preparing your diagnostic…</p>
+      )}
     </div>
   );
 }

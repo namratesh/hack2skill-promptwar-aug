@@ -7,6 +7,8 @@ import TextMcq from '@/components/templates/TextMcq';
 import InteractiveSlider from '@/components/templates/InteractiveSlider';
 import CodePlayground from '@/components/templates/CodePlayground';
 import FreeTextInput from '@/components/FreeTextInput';
+import ConversationHistory from '@/components/ConversationHistory';
+import ErrorState from '@/components/ErrorState';
 
 interface Props {
   nodeId: string;
@@ -27,7 +29,10 @@ function LessonSkeleton() {
 export default function ChatPanel({ nodeId, onContinue }: Props) {
   const [explanation, setExplanation] = useState('');
   const [lessonLoading, setLessonLoading] = useState(true);
+  const [lessonError, setLessonError] = useState(false);
+  const [retryKey, setRetryKey] = useState(0);
   const [grading, setGrading] = useState(false);
+  const [chatTyping, setChatTyping] = useState(false);
 
   const currentTemplate = useLearnerStore((s) => s.currentTemplate);
   const setTemplate = useLearnerStore((s) => s.setTemplate);
@@ -44,40 +49,54 @@ export default function ChatPanel({ nodeId, onContinue }: Props) {
   useEffect(() => {
     let cancelled = false;
     setLessonLoading(true);
+    setLessonError(false);
     setTemplate(null);
     setExplanation('');
-    lessonStart({ node_id: nodeId }).then((res) => {
-      if (cancelled) return;
-      setExplanation(res.explanation);
-      setTemplate(res.template);
-      setLessonLoading(false);
-    });
+    lessonStart({ node_id: nodeId })
+      .then((res) => {
+        if (cancelled) return;
+        setExplanation(res.explanation);
+        setTemplate(res.template);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setLessonError(true);
+      })
+      .finally(() => {
+        if (cancelled) return;
+        setLessonLoading(false);
+      });
     return () => {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [nodeId]);
+  }, [nodeId, retryKey]);
 
   async function handleAnswer(questionId: string, selectedOption: string) {
     setGrading(true);
-    const res = await lessonAnswer({ node_id: nodeId, question_id: questionId, selected_option: selectedOption });
+    try {
+      const res = await lessonAnswer({ node_id: nodeId, question_id: questionId, selected_option: selectedOption });
 
-    if (res.node_status_update) {
-      updateNodeStatus(res.node_status_update.id, res.node_status_update.status);
-    }
-    setConfidenceScore(res.confidence_score);
-    if (res.recommended_next_node_id) {
-      setRecommendedNextNodeId(res.recommended_next_node_id);
-    }
+      if (res.node_status_update) {
+        updateNodeStatus(res.node_status_update.id, res.node_status_update.status);
+      }
+      setConfidenceScore(res.confidence_score);
+      if (res.recommended_next_node_id) {
+        setRecommendedNextNodeId(res.recommended_next_node_id);
+      }
 
-    if (res.correct) {
-      setTemplate(null);
-      triggerCelebration(nodeId);
-    } else {
-      if (res.misconception) setMisconception(res.misconception);
-      setTemplate(res.template);
+      if (res.correct) {
+        setTemplate(null);
+        triggerCelebration(nodeId);
+      } else {
+        if (res.misconception) setMisconception(res.misconception);
+        setTemplate(res.template);
+      }
+    } catch {
+      setLessonError(true);
+    } finally {
+      setGrading(false);
     }
-    setGrading(false);
   }
 
   return (
@@ -94,6 +113,14 @@ export default function ChatPanel({ nodeId, onContinue }: Props) {
 
         {lessonLoading ? (
           <LessonSkeleton />
+        ) : lessonError ? (
+          <ErrorState
+            message="We couldn't load this lesson."
+            onRetry={() => {
+              setLessonError(false);
+              setRetryKey((k) => k + 1);
+            }}
+          />
         ) : (
           <div className="space-y-4">
             <p className="text-sm text-foreground leading-relaxed">{explanation}</p>
@@ -117,7 +144,10 @@ export default function ChatPanel({ nodeId, onContinue }: Props) {
         )}
       </div>
 
-      <FreeTextInput nodeId={nodeId} />
+      <div>
+        <ConversationHistory typing={chatTyping} />
+        <FreeTextInput nodeId={nodeId} onTypingChange={setChatTyping} />
+      </div>
     </div>
   );
 }

@@ -269,3 +269,81 @@ export const FALLBACK_NEXT_NODE_AFTER_MASTERY = 'chain-rule';
 export const FALLBACK_ONBOARDING_INITIAL_CONFIDENCE = 12;
 export const FALLBACK_ONBOARDING_FINAL_CONFIDENCE = 34;
 export const FALLBACK_POST_MASTERY_CONFIDENCE = 41;
+
+/** Preset TopicSelect labels that keep the SKILLS.md ML demo graph. */
+export const DEMO_LEARNING_GOALS = [
+  'Neural Network Fundamentals',
+  'How models actually learn (gradient descent, backprop)',
+  'Optimizers & regularization',
+  'Not sure — diagnose me',
+];
+
+export function isDemoLearningGoal(goal: string | null | undefined): boolean {
+  if (!goal || !goal.trim()) return true;
+  return DEMO_LEARNING_GOALS.some((d) => d.toLowerCase() === goal.trim().toLowerCase());
+}
+
+function slugifyTopic(text: string): string {
+  const slug = text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 40);
+  return slug || 'topic';
+}
+
+/** Deterministic topic-scoped graph used when the live backend is unreachable. */
+export function topicFallbackGraph(
+  learningGoal: string,
+  phase: 'wake' | 'full',
+): { nodes: Node[]; edges: Edge[]; recommendedId: string } {
+  const topic = learningGoal.trim() || 'this topic';
+  const slug = slugifyTopic(topic);
+  const specs: { id: string; label: string }[] = [
+    { id: `${slug}_foundations`, label: `${topic}: Foundations` },
+    { id: `${slug}_vocabulary`, label: `${topic}: Key Vocabulary` },
+    { id: `${slug}_core`, label: `${topic}: Core Concepts` },
+    { id: `${slug}_mechanics`, label: `${topic}: How It Works` },
+    { id: `${slug}_practice`, label: `${topic}: Worked Examples` },
+    { id: `${slug}_pitfalls`, label: `${topic}: Common Pitfalls` },
+    { id: `${slug}_techniques`, label: `${topic}: Techniques` },
+    { id: `${slug}_mastery`, label: `${topic}: Fluency` },
+  ];
+  const edges: Edge[] = [
+    { source: specs[0].id, target: specs[1].id },
+    { source: specs[0].id, target: specs[2].id },
+    { source: specs[1].id, target: specs[2].id },
+    { source: specs[2].id, target: specs[3].id },
+    { source: specs[3].id, target: specs[4].id },
+    { source: specs[3].id, target: specs[5].id },
+    { source: specs[4].id, target: specs[6].id },
+    { source: specs[5].id, target: specs[6].id },
+    { source: specs[6].id, target: specs[7].id },
+  ];
+  const gapIds = new Set([specs[2].id, specs[3].id]);
+  const wakeIds = new Set([specs[2].id, specs[3].id, specs[0].id, specs[4].id, specs[5].id]);
+  const recommendedId = specs[2].id;
+
+  if (phase === 'wake') {
+    const nodes: Node[] = specs
+      .filter((n) => wakeIds.has(n.id))
+      .map((n) => ({
+        id: n.id,
+        label: n.label,
+        status: gapIds.has(n.id) ? 'gap' : 'locked',
+      }));
+    const visible = new Set(nodes.map((n) => n.id));
+    return {
+      nodes,
+      edges: edges.filter((e) => visible.has(e.source) && visible.has(e.target)),
+      recommendedId,
+    };
+  }
+
+  const nodes: Node[] = specs.map((n) => ({
+    id: n.id,
+    label: n.label,
+    status: n.id === recommendedId ? 'recommended' : gapIds.has(n.id) ? 'gap' : 'locked',
+  }));
+  return { nodes, edges, recommendedId };
+}

@@ -27,17 +27,26 @@ const STATUS_STYLES: Record<NodeStatus, { bg: string; border: string; text: stri
   recommended: { bg: 'bg-blue-100', border: 'border-blue-500', text: 'text-blue-700', label: 'Recommended' },
 };
 
-function CurriculumNode({ data }: NodeProps<{ label: string; status: NodeStatus; shakeKey: number }>) {
+function CurriculumNode({
+  data,
+}: NodeProps<{ label: string; status: NodeStatus; shakeKey: number; popKey: number }>) {
   const s = STATUS_STYLES[data.status];
   return (
     <div
-      key={data.status === 'gap' ? `shake-${data.shakeKey}` : undefined}
+      key={
+        data.status === 'gap'
+          ? `shake-${data.shakeKey}`
+          : data.status === 'mastered'
+            ? `pop-${data.popKey}`
+            : undefined
+      }
       className={cn(
-        'rounded-lg border-2 px-3 py-2 shadow-sm min-w-[140px] text-center transition-colors duration-300',
+        'rounded-lg border-2 px-3 py-2 shadow-sm min-w-[140px] text-center transition-all duration-300',
         s.bg,
         s.border,
         s.text,
         data.status === 'gap' && 'animate-shake',
+        data.status === 'mastered' && 'animate-node-pop',
         data.status === 'recommended' && 'shadow-blue-400 shadow-lg animate-pulse-glow',
       )}
       data-testid={`graph-node-${data.status}`}
@@ -104,6 +113,7 @@ export default function KnowledgeGraph() {
   const edges = useLearnerStore((s) => s.edges);
   const recommendedNextNodeId = useLearnerStore((s) => s.recommendedNextNodeId);
   const misconceptionTimestamp = useLearnerStore((s) => s.misconceptionTimestamp);
+  const masteryTimestamp = useLearnerStore((s) => s.masteryTimestamp);
   const setLoading = useLearnerStore((s) => s.setLoading);
 
   const rfNodes: RFNode[] = useMemo(() => {
@@ -122,10 +132,11 @@ export default function KnowledgeGraph() {
           ...n.data,
           status,
           shakeKey: misconceptionTimestamp ?? 0,
+          popKey: masteryTimestamp ?? 0,
         },
       };
     });
-  }, [nodes, edges, misconceptionTimestamp, recommendedNextNodeId]);
+  }, [nodes, edges, misconceptionTimestamp, masteryTimestamp, recommendedNextNodeId]);
 
   const rfEdges: RFEdge[] = useMemo(
     () =>
@@ -165,14 +176,14 @@ export default function KnowledgeGraph() {
   }
 
   return (
-    <div className="h-full w-full rounded-xl border border-border overflow-hidden bg-white">
+    <div className="h-full w-full rounded-xl border border-border overflow-hidden bg-card">
       <ReactFlow
         nodes={rfNodes}
         edges={rfEdges}
         nodeTypes={nodeTypes}
         onNodeClick={onNodeClick}
         fitView
-        fitViewOptions={{ padding: 0.3 }}
+        fitViewOptions={{ padding: 0.3, duration: 800 }}
         proOptions={{ hideAttribution: true }}
         nodesDraggable={false}
         nodesConnectable={false}

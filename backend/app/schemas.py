@@ -46,6 +46,16 @@ class NodeStatusUpdate(BaseModel):
     status: NodeStatus
 
 
+# --- POST /api/onboarding/start -------------------------------------------
+
+class OnboardingStartRequest(BaseModel):
+    learning_goal: str
+
+
+class OnboardingStartResponse(BaseModel):
+    question: Question
+
+
 # --- POST /api/onboarding/answer ----------------------------------------------
 
 class OnboardingAnswerRequest(BaseModel):
@@ -53,6 +63,7 @@ class OnboardingAnswerRequest(BaseModel):
     selected_option: str
     step: int
     history: list
+    learning_goal: Optional[str] = None
 
 
 class OnboardingAnswerResponse(BaseModel):

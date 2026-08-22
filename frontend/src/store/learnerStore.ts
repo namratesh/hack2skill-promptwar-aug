@@ -8,6 +8,15 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { Node, Edge, NodeStatus, TemplateId, TemplateConfig } from '@/types/api';
 
+// Defined here (not in types/api.ts) to avoid colliding with a concurrent
+// workstream editing that file. Used by the free-text chat panel to give
+// conversation history a persistent home in the global store.
+export interface ChatMessage {
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: number;
+}
+
 export interface LearnerStore {
   // Core Knowledge
   nodes: Node[];
@@ -23,6 +32,7 @@ export interface LearnerStore {
 
   // Celebrations
   lastMasteredNodeId: string | null;
+  masteryTimestamp: number | null;
   showCelebration: boolean;
   recommendedNextNodeId: string | null;
 
@@ -41,6 +51,10 @@ export interface LearnerStore {
   // re-ask "what do you want to learn" once it's already been answered.
   learningGoal: string | null;
 
+  // Free-text chat history — persisted so it survives node navigation and
+  // page refresh, same as the rest of the learner state.
+  chatHistory: ChatMessage[];
+
   // Actions
   updateNodeStatus: (id: string, status: NodeStatus) => void;
   setMisconception: (text: string) => void;
@@ -54,6 +68,7 @@ export interface LearnerStore {
   dismissCelebration: () => void;
   goToLesson: (nodeId: string) => void;
   setLearningGoal: (goal: string) => void;
+  addChatMessage: (msg: ChatMessage) => void;
   resetLearner: () => void;
 }
 
@@ -65,6 +80,7 @@ const initialState = {
   activeMisconception: null as string | null,
   misconceptionTimestamp: null as number | null,
   lastMasteredNodeId: null as string | null,
+  masteryTimestamp: null as number | null,
   showCelebration: false,
   recommendedNextNodeId: null as string | null,
   isLoading: false,
@@ -72,6 +88,7 @@ const initialState = {
   uiPhase: 'onboarding' as 'onboarding' | 'learning',
   activeNodeId: null as string | null,
   learningGoal: null as string | null,
+  chatHistory: [] as ChatMessage[],
 };
 
 export const useLearnerStore = create<LearnerStore>()(
@@ -109,13 +126,16 @@ export const useLearnerStore = create<LearnerStore>()(
       setLoading: (loading) => set({ isLoading: loading }),
 
       triggerCelebration: (nodeId) =>
-        set({ showCelebration: true, lastMasteredNodeId: nodeId }),
+        set({ showCelebration: true, lastMasteredNodeId: nodeId, masteryTimestamp: Date.now() }),
 
       dismissCelebration: () => set({ showCelebration: false }),
 
       goToLesson: (nodeId) => set({ uiPhase: 'learning', activeNodeId: nodeId }),
 
       setLearningGoal: (goal) => set({ learningGoal: goal }),
+
+      addChatMessage: (msg) =>
+        set((state) => ({ chatHistory: [...state.chatHistory, msg] })),
 
       resetLearner: () => set({ ...initialState }),
     }),

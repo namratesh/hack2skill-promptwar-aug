@@ -13,6 +13,8 @@
  * also what makes the whole app fully demoable with zero backend running.
  */
 import type {
+  OnboardingStartRequest,
+  OnboardingStartResponse,
   OnboardingAnswerRequest,
   OnboardingAnswerResponse,
   LessonStartRequest,
@@ -38,6 +40,8 @@ import {
   nextOnboardingQuestion,
   ONBOARDING_Q1,
   ONBOARDING_Q2,
+  isDemoLearningGoal,
+  topicFallbackGraph,
 } from '@/lib/fallbackContent';
 
 export const API_BASE_URL =
@@ -101,9 +105,67 @@ function finalGraph(): { nodes: Node[]; edges: Edge[] } {
   return { nodes, edges };
 }
 
+// --- 0. POST /api/onboarding/start ------------------------------------------
+// Fetches the real, topic-scoped first question instead of always defaulting
+// to the static ONBOARDING_Q1 — same try/catch-to-fallback pattern as every
+// other call in this file.
+
+function fallbackOnboardingStart(_req: OnboardingStartRequest): OnboardingStartResponse {
+  return { question: ONBOARDING_Q1 };
+}
+
+export async function onboardingStart(
+  req: OnboardingStartRequest,
+): Promise<OnboardingStartResponse> {
+  try {
+    return await postJson<OnboardingStartRequest, OnboardingStartResponse>(
+      '/api/onboarding/start',
+      req,
+    );
+  } catch {
+    return fallbackOnboardingStart(req);
+  }
+}
+
 // --- 1. POST /api/onboarding/answer -----------------------------------------
 
 function fallbackOnboardingAnswer(req: OnboardingAnswerRequest): OnboardingAnswerResponse {
+  // Custom "Other" topics must not fall back to Gradient Descent / Chain Rule.
+  if (req.learning_goal && !isDemoLearningGoal(req.learning_goal)) {
+    const next_question =
+      req.step >= 5 ? null : nextOnboardingQuestion(req.step, 0);
+
+    if (req.step >= 5) {
+      const { nodes, edges, recommendedId } = topicFallbackGraph(req.learning_goal, 'full');
+      return {
+        next_question: null,
+        nodes,
+        edges,
+        confidence_score: FALLBACK_ONBOARDING_FINAL_CONFIDENCE,
+        recommended_next_node_id: recommendedId,
+      };
+    }
+
+    if (req.step >= 2) {
+      const { nodes, edges } = topicFallbackGraph(req.learning_goal, 'wake');
+      return {
+        next_question,
+        nodes,
+        edges,
+        confidence_score: FALLBACK_ONBOARDING_INITIAL_CONFIDENCE,
+        recommended_next_node_id: null,
+      };
+    }
+
+    return {
+      next_question,
+      nodes: [],
+      edges: [],
+      confidence_score: FALLBACK_ONBOARDING_INITIAL_CONFIDENCE,
+      recommended_next_node_id: null,
+    };
+  }
+
   // Figure out which option index the learner picked, to drive adaptive
   // branching to the next question (deterministic client-side heuristic).
   const allQuestions = [ONBOARDING_Q1, ONBOARDING_Q2];
@@ -160,7 +222,25 @@ export async function onboardingAnswer(
 
 function fallbackLessonStart(req: LessonStartRequest): LessonStartResponse {
   const lesson = FALLBACK_LESSONS[req.node_id] ?? FALLBACK_LESSONS['gradient-descent'];
-  return { explanation: lesson.explanation, template: lesson.template };
+  if (FALLBACK_LESSONS[req.node_id]) {
+    return { explanation: lesson.explanation, template: lesson.template };
+  }
+  const label = req.node_id.replace(/_/g, ' ');
+  return {
+    explanation: `${label} is a core idea on your path. We'll build it from a concrete example, then check that the key distinction is solid.`,
+    template: {
+      template_id: 'text_mcq',
+      config: {
+        question_id: `${req.node_id}-mcq`,
+        options: [
+          `The accurate description of ${label}`,
+          'An unrelated distractor',
+          'A common mix-up with a neighboring idea',
+          'A definition of a different topic',
+        ],
+      },
+    },
+  };
 }
 
 export async function lessonStart(req: LessonStartRequest): Promise<LessonStartResponse> {

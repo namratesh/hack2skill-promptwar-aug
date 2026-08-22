@@ -1,10 +1,12 @@
 import { useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import type { Question } from '@/types/api';
 import { onboardingAnswer } from '@/lib/api';
 import { ONBOARDING_Q1 } from '@/lib/fallbackContent';
 import { useLearnerStore } from '@/store/learnerStore';
 import { cn } from '@/lib/utils';
 import TopicSelect from './TopicSelect';
+import ErrorState from '@/components/ErrorState';
 
 interface Props {
   onFinished: () => void;
@@ -20,6 +22,7 @@ export default function OnboardingWizard({ onFinished }: Props) {
   const [submitting, setSubmitting] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [answerError, setAnswerError] = useState(false);
 
   const setNodesAndEdges = useLearnerStore((s) => s.setNodesAndEdges);
   const setConfidenceScore = useLearnerStore((s) => s.setConfidenceScore);
@@ -27,39 +30,53 @@ export default function OnboardingWizard({ onFinished }: Props) {
   const recommendedNextNodeId = useLearnerStore((s) => s.recommendedNextNodeId);
 
   if (!goalChosen) {
-    return <TopicSelect onSelected={() => setGoalChosen(true)} />;
+    return (
+      <TopicSelect
+        onSelected={(q) => {
+          setQuestion(q);
+          setGoalChosen(true);
+        }}
+      />
+    );
   }
 
   async function handleSelect(option: string) {
     if (submitting) return;
     setSelected(option);
     setSubmitting(true);
+    setAnswerError(false);
     const newHistory = [...history, { question_id: question.id, selected_option: option }];
-    setHistory(newHistory);
 
-    const res = await onboardingAnswer({
-      question_id: question.id,
-      selected_option: option,
-      step,
-      history: newHistory,
-    });
+    try {
+      const res = await onboardingAnswer({
+        question_id: question.id,
+        selected_option: option,
+        step,
+        history: newHistory,
+        learning_goal: learningGoal,
+      });
+      setHistory(newHistory);
 
-    if (res.nodes.length > 0) {
-      setNodesAndEdges(res.nodes, res.edges);
-    }
-    setConfidenceScore(res.confidence_score);
-    if (res.recommended_next_node_id) {
-      setRecommendedNextNodeId(res.recommended_next_node_id);
-    }
+      if (res.nodes.length > 0) {
+        setNodesAndEdges(res.nodes, res.edges);
+      }
+      setConfidenceScore(res.confidence_score);
+      if (res.recommended_next_node_id) {
+        setRecommendedNextNodeId(res.recommended_next_node_id);
+      }
 
-    setSubmitting(false);
-    setSelected(null);
+      setSelected(null);
 
-    if (res.next_question) {
-      setQuestion(res.next_question);
-      setStep((s) => s + 1);
-    } else {
-      setDone(true);
+      if (res.next_question) {
+        setQuestion(res.next_question);
+        setStep((s) => s + 1);
+      } else {
+        setDone(true);
+      }
+    } catch {
+      setAnswerError(true);
+    } finally {
+      setSubmitting(false);
     }
   }
 
@@ -103,37 +120,63 @@ export default function OnboardingWizard({ onFinished }: Props) {
         {learningGoal && (
           <p className="text-xs text-muted-foreground mb-2">Personalizing for: {learningGoal}</p>
         )}
-        <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
-          <div
-            className="h-full bg-blue-500 transition-all duration-500"
-            style={{ width: `${((step - 1) / 5) * 100}%` }}
-          />
+        <div className="flex items-center gap-1.5" role="progressbar" aria-valuemin={1} aria-valuemax={5} aria-valuenow={step}>
+          {[1, 2, 3, 4, 5].map((n) => (
+            <span
+              key={n}
+              className={cn(
+                'h-2 rounded-full transition-all duration-300',
+                n < step && 'w-2 bg-blue-500',
+                n === step && 'w-5 bg-blue-600',
+                n > step && 'w-2 bg-muted',
+              )}
+            />
+          ))}
         </div>
       </div>
 
-      <h2 className="text-lg font-semibold text-foreground mb-5 leading-snug">{question.text}</h2>
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={question.id}
+          initial={{ opacity: 0, x: 12 }}
+          animate={{ opacity: 1, x: 0 }}
+          exit={{ opacity: 0, x: -12 }}
+          transition={{ duration: 0.2, ease: 'easeOut' }}
+        >
+          <h2 className="text-lg font-semibold text-foreground mb-5 leading-snug">{question.text}</h2>
 
-      <div className="flex flex-col gap-3">
-        {question.options.map((opt) => (
-          <button
-            key={opt}
-            onClick={() => handleSelect(opt)}
-            disabled={submitting}
-            className={cn(
-              'text-left px-4 py-3 rounded-lg border-2 transition-all text-sm font-medium',
-              selected === opt
-                ? 'border-blue-500 bg-blue-50 text-blue-700'
-                : 'border-border bg-white hover:border-blue-300 hover:bg-blue-50/50',
-              submitting && selected !== opt && 'opacity-40',
-            )}
-          >
-            {opt}
-          </button>
-        ))}
-      </div>
+          <div className="flex flex-col gap-3">
+            {question.options.map((opt) => (
+              <button
+                key={opt}
+                onClick={() => handleSelect(opt)}
+                disabled={submitting}
+                className={cn(
+                  'text-left px-4 py-3 rounded-lg border-2 transition-all text-sm font-medium',
+                  selected === opt
+                    ? 'border-blue-500 bg-blue-50 text-blue-700'
+                    : 'border-border bg-card hover:border-blue-300 hover:bg-blue-50/50',
+                  submitting && selected !== opt && 'opacity-40',
+                )}
+              >
+                {opt}
+              </button>
+            ))}
+          </div>
+        </motion.div>
+      </AnimatePresence>
 
       {submitting && (
         <p className="mt-4 text-xs text-muted-foreground animate-pulse">Diagnosing your knowledge…</p>
+      )}
+
+      {answerError && (
+        <div className="mt-4">
+          <ErrorState
+            message="We couldn't submit that answer."
+            onRetry={() => selected && handleSelect(selected)}
+          />
+        </div>
       )}
     </div>
   );

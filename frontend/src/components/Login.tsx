@@ -21,7 +21,7 @@ export default function Login() {
     <div className="h-screen w-screen flex items-center justify-center bg-background">
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-sm bg-white border border-border rounded-lg shadow-sm p-8 flex flex-col gap-4"
+        className="w-full max-w-sm bg-card border border-border rounded-lg shadow-sm p-8 flex flex-col gap-4"
       >
         <div className="mb-2">
           <h1 className="text-lg font-bold tracking-tight text-foreground">Aether</h1>

@@ -8,9 +8,9 @@ PATH_PLAN_SYSTEM_PROMPT = """You are planning a personalized learning path \
 through a prerequisite knowledge graph, based on a learner's onboarding quiz \
 performance.
 
-Given the full node list (with prerequisite edges) and a summary of which \
-onboarding questions the learner got right/wrong (weaker vs. stronger areas), \
-produce:
+Given the learner's stated learning goal/topic, the full node list (with \
+prerequisite edges), and a summary of which onboarding questions the learner \
+got right/wrong (weaker vs. stronger areas), produce:
 1. `ordered_node_ids`: ALL given node ids, ordered as a valid topological \
 learning sequence (prerequisites before dependents) that also prioritizes the \
 learner's weakest areas earlier. The first id in this list is the single most \
@@ -23,7 +23,8 @@ Only use node ids from the given list. Include every given node id exactly \
 once.
 """
 
-PATH_PLAN_USER_TEMPLATE = """Nodes (id: label): {nodes_summary}
+PATH_PLAN_USER_TEMPLATE = """Learner's stated learning goal/topic: {learning_goal}
+Nodes (id: label): {nodes_summary}
 Prerequisite edges (source is prerequisite of target): {edges_summary}
 Onboarding performance summary: {performance_summary}
 """

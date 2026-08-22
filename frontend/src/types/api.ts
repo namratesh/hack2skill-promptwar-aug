@@ -49,6 +49,16 @@ export interface NodeStatusUpdate {
   status: NodeStatus;
 }
 
+// --- POST /api/onboarding/start ---------------------------------------------------
+
+export interface OnboardingStartRequest {
+  learning_goal: string;
+}
+
+export interface OnboardingStartResponse {
+  question: Question;
+}
+
 // --- POST /api/onboarding/answer -------------------------------------------------
 
 export interface OnboardingAnswerRequest {
@@ -56,6 +66,7 @@ export interface OnboardingAnswerRequest {
   selected_option: string;
   step: number;
   history: any[];
+  learning_goal?: string | null;
 }
 
 export interface OnboardingAnswerResponse {

@@ -25,7 +25,7 @@ export default function TextMcq({ config, onAnswer, disabled }: Props) {
   }
 
   return (
-    <div className="rounded-xl border border-border bg-white p-5 shadow-sm">
+    <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
       <h3 className="text-sm font-semibold text-foreground mb-4">{config.text}</h3>
       <div className="flex flex-col gap-2.5">
         {config.options.map((opt) => (
@@ -37,7 +37,7 @@ export default function TextMcq({ config, onAnswer, disabled }: Props) {
               'text-left px-4 py-2.5 rounded-lg border-2 text-sm font-medium transition-all',
               selected === opt
                 ? 'border-blue-500 bg-blue-50 text-blue-700'
-                : 'border-border bg-white hover:border-blue-300 hover:bg-blue-50/40',
+                : 'border-border bg-card hover:border-blue-300 hover:bg-blue-50/40',
               disabled && selected !== opt && 'opacity-40',
             )}
           >

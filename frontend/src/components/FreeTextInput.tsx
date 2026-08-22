@@ -4,30 +4,33 @@ import { useLearnerStore } from '@/store/learnerStore';
 
 interface Props {
   nodeId: string | null;
+  onTypingChange?: (typing: boolean) => void;
 }
 
-interface ChatMessage {
-  role: 'user' | 'assistant';
-  text: string;
-}
-
-export default function FreeTextInput({ nodeId }: Props) {
+export default function FreeTextInput({ nodeId, onTypingChange }: Props) {
   const [message, setMessage] = useState('');
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [typing, setTyping] = useState(false);
 
+  const chatHistory = useLearnerStore((s) => s.chatHistory);
+  const addChatMessage = useLearnerStore((s) => s.addChatMessage);
   const setTemplate = useLearnerStore((s) => s.setTemplate);
   const updateNodeStatus = useLearnerStore((s) => s.updateNodeStatus);
+
+  function updateTyping(value: boolean) {
+    setTyping(value);
+    onTypingChange?.(value);
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     const trimmed = message.trim();
     if (!trimmed || typing) return;
 
-    const newHistory = [...messages, { role: 'user' as const, text: trimmed }];
-    setMessages(newHistory);
+    const userMessage = { role: 'user' as const, text: trimmed, timestamp: Date.now() };
+    const newHistory = [...chatHistory, userMessage];
+    addChatMessage(userMessage);
     setMessage('');
-    setTyping(true);
+    updateTyping(true);
 
     const res = await chatFreetext({
       node_id: nodeId,
@@ -35,37 +38,16 @@ export default function FreeTextInput({ nodeId }: Props) {
       history: newHistory,
     });
 
-    setMessages((prev) => [...prev, { role: 'assistant', text: res.reply }]);
+    addChatMessage({ role: 'assistant', text: res.reply, timestamp: Date.now() });
     if (res.template) setTemplate(res.template);
     if (res.node_status_update) {
       updateNodeStatus(res.node_status_update.id, res.node_status_update.status);
     }
-    setTyping(false);
+    updateTyping(false);
   }
 
   return (
-    <div className="border-t border-border bg-white">
-      {messages.length > 0 && (
-        <div className="max-h-40 overflow-y-auto px-4 pt-3 space-y-2">
-          {messages.map((m, i) => (
-            <div
-              key={i}
-              className={
-                m.role === 'user'
-                  ? 'ml-auto max-w-[85%] bg-blue-600 text-white text-xs rounded-2xl rounded-br-sm px-3 py-2 w-fit'
-                  : 'mr-auto max-w-[85%] bg-muted text-foreground text-xs rounded-2xl rounded-bl-sm px-3 py-2 w-fit'
-              }
-            >
-              {m.text}
-            </div>
-          ))}
-          {typing && (
-            <div className="mr-auto max-w-[85%] bg-muted text-muted-foreground text-xs rounded-2xl rounded-bl-sm px-3 py-2 w-fit animate-pulse">
-              Aether is typing…
-            </div>
-          )}
-        </div>
-      )}
+    <div className="bg-card">
       <form onSubmit={handleSubmit} className="flex items-center gap-2 p-3">
         <input
           value={message}

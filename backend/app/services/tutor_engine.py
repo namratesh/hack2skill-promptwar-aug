@@ -15,14 +15,22 @@ from app.schemas import (
     LessonStartResponse,
     NodeStatusUpdate,
     OnboardingAnswerResponse,
+    Question,
     TemplateConfig,
 )
 from app.services import curriculum
 
 
 class TutorEngineProtocol(Protocol):
+    async def start_onboarding(self, learning_goal: str) -> Question: ...
+
     async def grade_onboarding_answer(
-        self, question_id: str, selected_option: str, step: int, history: list
+        self,
+        question_id: str,
+        selected_option: str,
+        step: int,
+        history: list,
+        learning_goal: Optional[str] = None,
     ) -> OnboardingAnswerResponse: ...
 
     async def start_lesson(self, node_id: str) -> LessonStartResponse: ...
@@ -51,9 +59,24 @@ class StubTutorEngine:
     """Canned-data implementation so routers/frontend can be exercised
     end-to-end before the real LangGraph engine lands."""
 
+    async def start_onboarding(self, learning_goal: str) -> Question:
+        # Stub engine is the deterministic, offline, no-network demo
+        # fallback — it always returns the static curriculum's first
+        # question regardless of `learning_goal`. Topic personalization only
+        # lives in LangGraphTutorEngine (see that class's start_onboarding).
+        return curriculum.QUESTIONS["q1"]
+
     async def grade_onboarding_answer(
-        self, question_id: str, selected_option: str, step: int, history: list
+        self,
+        question_id: str,
+        selected_option: str,
+        step: int,
+        history: list,
+        learning_goal: Optional[str] = None,
     ) -> OnboardingAnswerResponse:
+        # `learning_goal` is accepted for interface parity with
+        # LangGraphTutorEngine but intentionally ignored here — the stub
+        # always grades against the static curriculum question bank.
         correct = curriculum.is_answer_correct(question_id, selected_option)
         next_question = curriculum.next_onboarding_question(step, correct)
         confidence_score = curriculum.CONFIDENCE_BY_STEP.get(

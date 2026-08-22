@@ -53,7 +53,7 @@ export default function InteractiveSlider({ config, onSubmit, disabled }: Props)
   const trace = useMemo(() => buildLossTrace(value, config.max), [value, config.max]);
 
   return (
-    <div className="rounded-xl border border-border bg-white p-5 shadow-sm">
+    <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
       <div className="flex items-baseline justify-between mb-1">
         <h3 className="text-sm font-semibold text-foreground">{config.label}</h3>
         <span className="text-sm font-mono font-bold text-blue-600">

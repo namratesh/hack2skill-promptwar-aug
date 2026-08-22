@@ -25,10 +25,16 @@ export default {
           '0%, 100%': { opacity: '1' },
           '50%': { opacity: '0.55' },
         },
+        'node-pop': {
+          '0%': { transform: 'scale(0.9)' },
+          '50%': { transform: 'scale(1.08)' },
+          '100%': { transform: 'scale(1)' },
+        },
       },
       animation: {
         shake: 'shake 0.5s ease-in-out',
         'pulse-glow': 'pulse-glow 1.5s ease-in-out infinite',
+        'node-pop': 'node-pop 0.4s ease-out',
       },
     },
   },

@@ -19,6 +19,16 @@
   --node-recommended: 217 91% 60%;
 }
 
+.dark {
+  --background: 240 10% 8%;
+  --foreground: 240 10% 92%;
+  --card: 240 8% 13%;
+  --border: 240 6% 22%;
+  --primary: 258 90% 72%;
+  --muted: 240 6% 18%;
+  --muted-foreground: 240 5% 65%;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -39,4 +49,8 @@ body {
 
 .react-flow__attribution {
   display: none;
+}
+
+.react-flow__node {
+  transition: transform 0.35s ease;
 }

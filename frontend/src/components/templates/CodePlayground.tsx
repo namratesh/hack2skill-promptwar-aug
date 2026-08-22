@@ -28,7 +28,7 @@ export default function CodePlayground({ config }: Props) {
   }
 
   return (
-    <div className="rounded-xl border border-border bg-white p-5 shadow-sm">
+    <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
       <p className="text-xs text-muted-foreground mb-3">{config.caption}</p>
       <pre className="bg-gray-900 text-gray-100 text-xs rounded-lg p-4 overflow-x-auto mb-3">
         <code>{config.code}</code>

@@ -46,10 +46,14 @@ Remaining assumptions/placeholders (flagged for integration awareness):
 """
 from __future__ import annotations
 
+import asyncio
 import os
+import re
 from collections import defaultdict
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
+from uuid import uuid4
 
 from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
@@ -58,9 +62,17 @@ from pydantic import BaseModel, Field
 
 from app.prompts.freetext import FREETEXT_SYSTEM_PROMPT, FREETEXT_USER_TEMPLATE
 from app.prompts.grading import GRADING_SYSTEM_PROMPT, GRADING_USER_TEMPLATE
+from app.prompts.knowledge_graph import (
+    KNOWLEDGE_GRAPH_SYSTEM_PROMPT,
+    KNOWLEDGE_GRAPH_USER_TEMPLATE,
+)
 from app.prompts.lesson_content import (
     LESSON_CONTENT_SYSTEM_PROMPT,
     LESSON_CONTENT_USER_TEMPLATE,
+)
+from app.prompts.onboarding_question import (
+    ONBOARDING_QUESTION_SYSTEM_PROMPT,
+    ONBOARDING_QUESTION_USER_TEMPLATE,
 )
 from app.prompts.path_plan import PATH_PLAN_SYSTEM_PROMPT, PATH_PLAN_USER_TEMPLATE
 from app.prompts.template_pivot import (
@@ -70,10 +82,14 @@ from app.prompts.template_pivot import (
 from app.services import curriculum
 from app.schemas import (
     ChatFreetextResponse,
+    Edge,
     LessonAnswerResponse,
     LessonStartResponse,
+    Node,
+    NodeStatus,
     NodeStatusUpdate,
     OnboardingAnswerResponse,
+    Question,
     TemplateConfig,
 )
 
@@ -128,6 +144,19 @@ class LessonContent(BaseModel):
     correct_index: int = Field(ge=0, le=3)
 
 
+class OnboardingQuestionGen(BaseModel):
+    """Structured-output shape for a single LLM-generated onboarding
+    diagnostic question, topic-scoped to the learner's `learning_goal`. Not
+    the same as `schemas.Question` (which has no correct-answer field) —
+    `correct_index` is stripped off before the question is handed to the
+    frontend; see `LangGraphTutorEngine._generate_onboarding_question`."""
+
+    text: str
+    options: list[str] = Field(min_length=4, max_length=4)
+    correct_index: int = Field(ge=0, le=3)
+    difficulty: Literal["easy", "medium", "hard"]
+
+
 class TemplatePivot(BaseModel):
     template_id: Literal["text_mcq", "interactive_slider", "code_playground"]
     config: dict
@@ -136,6 +165,23 @@ class TemplatePivot(BaseModel):
 class PathPlan(BaseModel):
     ordered_node_ids: list[str]
     confidence_delta: float = Field(ge=0, le=20)
+
+
+class GraphNodeSpec(BaseModel):
+    id: str = Field(description="Unique snake_case concept id")
+    label: str = Field(description="Short human-readable concept name")
+
+
+class GraphEdgeSpec(BaseModel):
+    source: str = Field(description="Prerequisite node id")
+    target: str = Field(description="Dependent node id")
+
+
+class KnowledgeGraphGen(BaseModel):
+    nodes: list[GraphNodeSpec] = Field(min_length=6, max_length=12)
+    edges: list[GraphEdgeSpec]
+    gap_node_ids: list[str] = Field(min_length=2, max_length=3)
+    locked_preview_ids: list[str] = Field(min_length=2, max_length=4)
 
 
 class FreetextResult(BaseModel):
@@ -151,6 +197,158 @@ class FreetextResult(BaseModel):
 
 def _clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
     return max(lo, min(hi, value))
+
+
+def _slugify_topic(text: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
+    return slug[:40] or "topic"
+
+
+# Preset picker labels from the frontend TopicSelect. These keep the
+# SKILLS.md demo graph (gradient_descent / chain_rule). Anything typed in
+# "Other" is a custom topic and gets its own graph.
+_DEMO_LEARNING_GOALS = {
+    "neural network fundamentals",
+    "how models actually learn (gradient descent, backprop)",
+    "optimizers & regularization",
+    "not sure — diagnose me",
+}
+
+
+def _is_demo_learning_goal(learning_goal: Optional[str]) -> bool:
+    if not learning_goal or not learning_goal.strip():
+        return True
+    return learning_goal.strip().lower() in _DEMO_LEARNING_GOALS
+
+
+@dataclass
+class TopicGraph:
+    """Prerequisite graph generated (or heuristically built) for a custom topic."""
+
+    learning_goal: str
+    node_labels: dict[str, str]
+    prereq_edges: list[tuple[str, str]]
+    gap_ids: list[str]
+    locked_preview_ids: list[str]
+    all_edges: list[Edge] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.all_edges = [Edge(source=s, target=t) for s, t in self.prereq_edges]
+
+    @property
+    def all_node_ids(self) -> list[str]:
+        return list(self.node_labels.keys())
+
+    def build_initial_nodes(self) -> list[Node]:
+        nodes = [
+            Node(id=nid, label=self.node_labels[nid], status="gap") for nid in self.gap_ids
+        ]
+        nodes += [
+            Node(id=nid, label=self.node_labels[nid], status="locked")
+            for nid in self.locked_preview_ids
+        ]
+        return nodes
+
+    def build_initial_edges(self) -> list[Edge]:
+        visible = set(self.gap_ids) | set(self.locked_preview_ids)
+        return [e for e in self.all_edges if e.source in visible and e.target in visible]
+
+    def build_full_nodes(self, recommended_node_id: Optional[str]) -> list[Node]:
+        nodes: list[Node] = []
+        for nid, label in self.node_labels.items():
+            status: NodeStatus
+            if nid == recommended_node_id:
+                status = "recommended"
+            elif nid in self.gap_ids:
+                status = "gap"
+            else:
+                status = "locked"
+            nodes.append(Node(id=nid, label=label, status=status))
+        return nodes
+
+
+def heuristic_topic_graph(learning_goal: str) -> TopicGraph:
+    """Deterministic graph used when LLM graph generation fails — still
+    scoped to the typed topic, never the ML demo nodes."""
+    topic = learning_goal.strip() or "this topic"
+    slug = _slugify_topic(topic)
+    specs = [
+        (f"{slug}_foundations", f"{topic}: Foundations"),
+        (f"{slug}_vocabulary", f"{topic}: Key Vocabulary"),
+        (f"{slug}_core", f"{topic}: Core Concepts"),
+        (f"{slug}_mechanics", f"{topic}: How It Works"),
+        (f"{slug}_practice", f"{topic}: Worked Examples"),
+        (f"{slug}_pitfalls", f"{topic}: Common Pitfalls"),
+        (f"{slug}_techniques", f"{topic}: Techniques"),
+        (f"{slug}_mastery", f"{topic}: Fluency"),
+    ]
+    labels = {nid: label for nid, label in specs}
+    ids = [nid for nid, _ in specs]
+    edges = [
+        (ids[0], ids[1]),
+        (ids[0], ids[2]),
+        (ids[1], ids[2]),
+        (ids[2], ids[3]),
+        (ids[3], ids[4]),
+        (ids[3], ids[5]),
+        (ids[4], ids[6]),
+        (ids[5], ids[6]),
+        (ids[6], ids[7]),
+    ]
+    return TopicGraph(
+        learning_goal=topic,
+        node_labels=labels,
+        prereq_edges=edges,
+        gap_ids=[ids[2], ids[3]],
+        locked_preview_ids=[ids[0], ids[4], ids[5]],
+    )
+
+
+def coerce_topic_graph(gen: KnowledgeGraphGen, learning_goal: str) -> TopicGraph:
+    labels: dict[str, str] = {}
+    for node in gen.nodes:
+        nid = _slugify_topic(node.id)
+        if nid and nid not in labels:
+            labels[nid] = node.label.strip() or nid.replace("_", " ").title()
+    if len(labels) < 4:
+        return heuristic_topic_graph(learning_goal)
+
+    valid = set(labels)
+    edges: list[tuple[str, str]] = []
+    seen: set[tuple[str, str]] = set()
+    for edge in gen.edges:
+        src, dst = _slugify_topic(edge.source), _slugify_topic(edge.target)
+        if src in valid and dst in valid and src != dst and (src, dst) not in seen:
+            edges.append((src, dst))
+            seen.add((src, dst))
+    if not edges:
+        ids = list(labels)
+        edges = [(ids[i], ids[i + 1]) for i in range(len(ids) - 1)]
+
+    def _pick(requested: list[str], count: int, exclude: set[str]) -> list[str]:
+        picked: list[str] = []
+        for raw in requested:
+            nid = _slugify_topic(raw)
+            if nid in valid and nid not in exclude and nid not in picked:
+                picked.append(nid)
+            if len(picked) == count:
+                return picked
+        for nid in labels:
+            if nid not in exclude and nid not in picked:
+                picked.append(nid)
+            if len(picked) == count:
+                break
+        return picked
+
+    gap_ids = _pick(gen.gap_node_ids, 2, set())
+    locked = _pick(gen.locked_preview_ids, 3, set(gap_ids))
+    return TopicGraph(
+        learning_goal=learning_goal.strip(),
+        node_labels=labels,
+        prereq_edges=edges,
+        gap_ids=gap_ids,
+        locked_preview_ids=locked,
+    )
 
 
 class LangGraphTutorEngine:
@@ -210,8 +408,20 @@ class LangGraphTutorEngine:
         path_prompt = ChatPromptTemplate.from_messages(
             [("system", PATH_PLAN_SYSTEM_PROMPT), ("user", PATH_PLAN_USER_TEMPLATE)]
         )
+        knowledge_graph_prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", KNOWLEDGE_GRAPH_SYSTEM_PROMPT),
+                ("user", KNOWLEDGE_GRAPH_USER_TEMPLATE),
+            ]
+        )
         freetext_prompt = ChatPromptTemplate.from_messages(
             [("system", FREETEXT_SYSTEM_PROMPT), ("user", FREETEXT_USER_TEMPLATE)]
+        )
+        onboarding_question_prompt = ChatPromptTemplate.from_messages(
+            [
+                ("system", ONBOARDING_QUESTION_SYSTEM_PROMPT),
+                ("user", ONBOARDING_QUESTION_USER_TEMPLATE),
+            ]
         )
 
         # NOTE on `method="function_calling"`: Groq's default structured-output
@@ -237,8 +447,19 @@ class LangGraphTutorEngine:
         self.path_chain = path_prompt | self.path_planner_llm.with_structured_output(
             PathPlan
         )
+        self.knowledge_graph_chain = (
+            knowledge_graph_prompt
+            | self.path_planner_llm.with_structured_output(KnowledgeGraphGen)
+        )
         self.freetext_chain = freetext_prompt | self.explainer_llm.with_structured_output(
             FreetextResult, method="function_calling"
+        )
+        # No open dict fields on OnboardingQuestionGen, so the strict
+        # json_schema structured-output path works fine here (same reason
+        # lesson_chain doesn't need method="function_calling" either).
+        self.onboarding_question_chain = (
+            onboarding_question_prompt
+            | self.explainer_llm.with_structured_output(OnboardingQuestionGen)
         )
 
         # in-memory single-session state — see module docstring point 1
@@ -247,28 +468,76 @@ class LangGraphTutorEngine:
         }
         self._confidence_score: float = 10.0
         self._lesson_cache: dict[tuple[str, str], LessonContent] = {}
+        # Cache of LLM-generated onboarding questions, keyed by generated
+        # question id (never one of curriculum.QUESTIONS' static ids), so
+        # grade_onboarding_answer can look up the correct option + topic
+        # context to grade against. See _generate_onboarding_question.
+        self._dynamic_questions: dict[str, dict] = {}
+        # Custom-topic prerequisite graph. None means "use curriculum.py"
+        # (preset demo goals, or graph generation not yet run).
+        self._topic_graph: Optional[TopicGraph] = None
+        self._graph_task: Optional[asyncio.Task] = None
 
     # -- helpers ------------------------------------------------------
 
+    def _active_labels(self) -> dict[str, str]:
+        if self._topic_graph:
+            return self._topic_graph.node_labels
+        return curriculum.NODE_LABELS
+
+    def _active_prereq_edges(self) -> list[tuple[str, str]]:
+        if self._topic_graph:
+            return self._topic_graph.prereq_edges
+        return curriculum.PREREQ_EDGES
+
+    def _active_node_ids(self) -> list[str]:
+        if self._topic_graph:
+            return self._topic_graph.all_node_ids
+        return curriculum.ALL_NODE_IDS
+
     def _prereqs_of(self, node_id: str) -> list[str]:
-        return [src for src, dst in curriculum.PREREQ_EDGES if dst == node_id]
+        return [src for src, dst in self._active_prereq_edges() if dst == node_id]
 
     def _pick_next_recommended(self, exclude_id: Optional[str] = None) -> Optional[str]:
         mastered = {
             nid for nid, status in self._node_status.items() if status == "mastered"
         }
         prereqs_of: dict[str, set[str]] = defaultdict(set)
-        for src, dst in curriculum.PREREQ_EDGES:
+        for src, dst in self._active_prereq_edges():
             prereqs_of[dst].add(src)
-        for nid in curriculum.ALL_NODE_IDS:
+        for nid in self._active_node_ids():
             if nid == exclude_id or nid in mastered:
                 continue
             if prereqs_of.get(nid, set()).issubset(mastered):
                 return nid
-        for nid in curriculum.ALL_NODE_IDS:
+        for nid in self._active_node_ids():
             if nid != exclude_id and nid not in mastered:
                 return nid
         return None
+
+    async def _ensure_topic_graph(self, learning_goal: str) -> Optional[TopicGraph]:
+        """Build (or reuse) a topic-scoped graph for custom learning goals.
+
+        Preset demo topics keep the static ML curriculum so SKILLS.md beats
+        still fire. Custom "Other" topics never fall back to gradient descent.
+        """
+        if _is_demo_learning_goal(learning_goal):
+            if self._topic_graph is not None:
+                self._topic_graph = None
+                self._node_status = {nid: "locked" for nid in curriculum.ALL_NODE_IDS}
+            return None
+        if self._topic_graph and self._topic_graph.learning_goal == learning_goal.strip():
+            return self._topic_graph
+        try:
+            gen: KnowledgeGraphGen = await self.knowledge_graph_chain.ainvoke(
+                {"learning_goal": learning_goal}
+            )
+            graph = coerce_topic_graph(gen, learning_goal)
+        except Exception:
+            graph = heuristic_topic_graph(learning_goal)
+        self._topic_graph = graph
+        self._node_status = {nid: "locked" for nid in graph.all_node_ids}
+        return graph
 
     async def _safe_pivot(
         self, node_label: str, misconception: str, question_text: str
@@ -293,11 +562,276 @@ class LangGraphTutorEngine:
                 },
             )
 
+    # -- Onboarding question generation (topic-personalized) ------------
+
+    async def _generate_onboarding_question(
+        self,
+        learning_goal: str,
+        step: int,
+        difficulty: Literal["easy", "medium", "hard"],
+        history: list,
+    ) -> Question:
+        """Generates and caches one topic-scoped diagnostic question. On any
+        failure (LLM error, malformed output, etc.) falls back to the static
+        curriculum's Q1 — matching this file's existing defensive style
+        (_safe_pivot, start_lesson's try/except, etc). Note this fallback
+        question id ("q1") is NOT added to `self._dynamic_questions`, so a
+        subsequent grade_onboarding_answer call for it naturally falls
+        through to the untouched static-curriculum grading path below —
+        i.e. a generation failure gracefully demotes the rest of the
+        onboarding flow back to the deterministic ML question bank instead
+        of leaving a half-broken dynamic session around.
+        """
+        performance_summary = (
+            f"{len(history)} prior answers recorded." if history else "No prior answers yet."
+        )
+        try:
+            gen: OnboardingQuestionGen = await self.onboarding_question_chain.ainvoke(
+                {
+                    "learning_goal": learning_goal,
+                    "step": step,
+                    "total_steps": curriculum.TOTAL_ONBOARDING_STEPS,
+                    "difficulty": difficulty,
+                    "performance_summary": performance_summary,
+                }
+            )
+            question_id = f"dyn-{uuid4().hex[:8]}"
+            self._dynamic_questions[question_id] = {
+                "text": gen.text,
+                "options": gen.options,
+                "correct_option": gen.options[gen.correct_index],
+                "difficulty": gen.difficulty,
+                "learning_goal": learning_goal,
+                "step": step,
+            }
+            return Question(
+                id=question_id,
+                text=gen.text,
+                options=gen.options,
+                difficulty=gen.difficulty,
+            )
+        except Exception:
+            return curriculum.QUESTIONS["q1"]
+
+    async def _finalize_onboarding_path(
+        self,
+        *,
+        selected_option: str,
+        question_id: str,
+        history: list,
+        confidence_score: float,
+        learning_goal: Optional[str],
+        graph: Optional[TopicGraph] = None,
+    ) -> OnboardingAnswerResponse:
+        """Shared step>=5 "path plan" branch (SKILLS.md §4 step 5).
+
+        Custom topics pass a TopicGraph so nodes/path match the typed subject.
+        Preset demo topics (graph=None) keep the static ML curriculum and pin
+        FIRST_RECOMMENDED_NODE_ID for the scripted demo beats.
+        """
+        labels = graph.node_labels if graph else curriculum.NODE_LABELS
+        prereq_edges = graph.prereq_edges if graph else curriculum.PREREQ_EDGES
+        all_ids = list(labels.keys())
+        nodes_summary = ", ".join(f"{nid}: {label}" for nid, label in labels.items())
+        edges_summary = ", ".join(f"{s}->{d}" for s, d in prereq_edges)
+        performance_summary = (
+            f"{len(history)} prior answers recorded; most recently selected "
+            f"'{selected_option}' for question {question_id}."
+        )
+        try:
+            plan = await self.path_chain.ainvoke(
+                {
+                    "nodes_summary": nodes_summary,
+                    "edges_summary": edges_summary,
+                    "performance_summary": performance_summary,
+                    "learning_goal": learning_goal
+                    or "general ML fundamentals (no specific topic given)",
+                }
+            )
+            ordered = [nid for nid in plan.ordered_node_ids if nid in labels]
+            for nid in all_ids:
+                if nid not in ordered:
+                    ordered.append(nid)
+            if graph is None:
+                # Demo path: pin FIRST_RECOMMENDED_NODE_ID so the judge lands
+                # on a node with hand-authored misconception + slider content.
+                pinned = curriculum.FIRST_RECOMMENDED_NODE_ID
+                if pinned in ordered:
+                    ordered.remove(pinned)
+                ordered.insert(0, pinned)
+            confidence_delta = plan.confidence_delta
+        except Exception:
+            if graph is None:
+                ordered = [curriculum.FIRST_RECOMMENDED_NODE_ID] + [
+                    nid
+                    for nid in curriculum.ALL_NODE_IDS
+                    if nid != curriculum.FIRST_RECOMMENDED_NODE_ID
+                ]
+            else:
+                ordered = list(graph.gap_ids) + [
+                    nid for nid in graph.all_node_ids if nid not in graph.gap_ids
+                ]
+            confidence_delta = confidence_score - 30.0
+
+        recommended_id = ordered[0] if ordered else None
+        if graph is not None:
+            nodes = graph.build_full_nodes(recommended_id)
+            edges = graph.all_edges
+        else:
+            nodes = curriculum.build_full_nodes(recommended_id)
+            edges = curriculum.ALL_EDGES
+        for node in nodes:
+            self._node_status[node.id] = node.status
+
+        self._confidence_score = _clamp(30.0 + confidence_delta)
+
+        return OnboardingAnswerResponse(
+            next_question=None,
+            nodes=nodes,
+            edges=edges,
+            confidence_score=self._confidence_score,
+            recommended_next_node_id=recommended_id,
+        )
+
+    async def _grade_dynamic_onboarding_answer(
+        self,
+        question_id: str,
+        selected_option: str,
+        step: int,
+        history: list,
+        learning_goal: str,
+    ) -> OnboardingAnswerResponse:
+        """Grades an LLM-generated (topic-personalized) onboarding question.
+        Mirrors grade_lesson_answer's use of self.grade_chain instead of
+        curriculum.is_answer_correct, and generates the next question via
+        _generate_onboarding_question instead of
+        curriculum.next_onboarding_question. Confidence progression and the
+        step==2 / step>=5 branch structure match the static path exactly —
+        only the question sourcing (and, for custom topics, the knowledge
+        graph) differs.
+        """
+        cached = self._dynamic_questions[question_id]
+        options_str = ", ".join(cached["options"])
+        correct_answer = cached["correct_option"]
+
+        try:
+            grade: GradeResult = await self.grade_chain.ainvoke(
+                {
+                    "node_label": f"the learner's chosen topic: {learning_goal}",
+                    "question_text": cached["text"],
+                    "options": options_str,
+                    "correct_answer": correct_answer,
+                    "selected_option": selected_option,
+                }
+            )
+            correct = grade.correct
+        except Exception:
+            correct = selected_option.strip() == correct_answer
+
+        confidence_score = curriculum.CONFIDENCE_BY_STEP.get(
+            min(step, curriculum.TOTAL_ONBOARDING_STEPS),
+            curriculum.CONFIDENCE_BY_STEP[curriculum.TOTAL_ONBOARDING_STEPS],
+        )
+
+        if step < 2:
+            # Q1 -> Q2 is a fixed intro transition regardless of
+            # correctness, mirroring curriculum.NEXT_QUESTION_TABLE's
+            # (1, True)/(1, False) both routing to "q2".
+            next_question = await self._generate_onboarding_question(
+                learning_goal, step + 1, "easy", history
+            )
+            return OnboardingAnswerResponse(
+                next_question=next_question,
+                nodes=[],
+                edges=[],
+                confidence_score=confidence_score,
+                recommended_next_node_id=None,
+            )
+
+        graph = None
+        if step < curriculum.TOTAL_ONBOARDING_STEPS:
+            # "Graph Wake-Up" beat (SKILLS.md §4 step 3): 2 gap (red) +
+            # 3 locked (grey) nodes revealed — from the topic graph when
+            # the learner typed a custom subject.
+            next_difficulty: Literal["easy", "hard"] = "hard" if correct else "easy"
+            next_question, graph = await asyncio.gather(
+                self._generate_onboarding_question(
+                    learning_goal, step + 1, next_difficulty, history
+                ),
+                self._ready_topic_graph(learning_goal),
+            )
+            if graph is not None:
+                wake_nodes, wake_edges = graph.build_initial_nodes(), graph.build_initial_edges()
+            else:
+                wake_nodes, wake_edges = (
+                    curriculum.build_initial_nodes(),
+                    curriculum.build_initial_edges(),
+                )
+            return OnboardingAnswerResponse(
+                next_question=next_question,
+                nodes=wake_nodes,
+                edges=wake_edges,
+                confidence_score=confidence_score,
+                recommended_next_node_id=None,
+            )
+
+        graph = await self._ready_topic_graph(learning_goal)
+        return await self._finalize_onboarding_path(
+            selected_option=selected_option,
+            question_id=question_id,
+            history=history,
+            confidence_score=confidence_score,
+            learning_goal=learning_goal,
+            graph=graph,
+        )
+
     # -- Protocol methods -----------------------------------------------
 
+    async def _ready_topic_graph(self, learning_goal: str) -> Optional[TopicGraph]:
+        """Await a graph build kicked off at start_onboarding, if any."""
+        task = getattr(self, "_graph_task", None)
+        if task is not None:
+            try:
+                result = await task
+                self._graph_task = None
+                if result is not None:
+                    return result
+            except asyncio.CancelledError:
+                self._graph_task = None
+            except Exception:
+                self._graph_task = None
+        return await self._ensure_topic_graph(learning_goal)
+
+    async def start_onboarding(self, learning_goal: str) -> Question:
+        # Kick graph generation off in the background so the first question
+        # stays fast; by the time Q2 needs the graph it is usually ready.
+        if self._graph_task and not self._graph_task.done():
+            self._graph_task.cancel()
+        self._topic_graph = None
+        self._dynamic_questions.clear()
+        self._graph_task = asyncio.create_task(self._ensure_topic_graph(learning_goal))
+        return await self._generate_onboarding_question(learning_goal, 1, "easy", [])
+
     async def grade_onboarding_answer(
-        self, question_id: str, selected_option: str, step: int, history: list
+        self,
+        question_id: str,
+        selected_option: str,
+        step: int,
+        history: list,
+        learning_goal: Optional[str] = None,
     ) -> OnboardingAnswerResponse:
+        # Dynamic (topic-personalized) path: only when the learner supplied
+        # a topic AND the question being graded is one we generated
+        # ourselves (see start_onboarding / _generate_onboarding_question),
+        # never one of curriculum's static ids. Falls through to the
+        # untouched static-curriculum path below otherwise — e.g.
+        # learning_goal falsy, StubTutorEngine parity, demo fallback, or a
+        # dynamic-question LLM call that itself degraded to the static "q1".
+        if learning_goal and question_id in self._dynamic_questions:
+            return await self._grade_dynamic_onboarding_answer(
+                question_id, selected_option, step, history, learning_goal
+            )
+
         # `step` is the 1-indexed number of the question just answered
         # (e.g. step=2 means Q2 was just answered) — matches Agent 1's
         # curriculum.next_onboarding_question / StubTutorEngine indexing
@@ -334,74 +868,19 @@ class LangGraphTutorEngine:
 
         # step >= TOTAL_ONBOARDING_STEPS: onboarding complete — 120b plans
         # the path (SKILLS.md §4 step 5).
-        nodes_summary = ", ".join(
-            f"{nid}: {label}" for nid, label in curriculum.NODE_LABELS.items()
-        )
-        edges_summary = ", ".join(f"{s}->{d}" for s, d in curriculum.PREREQ_EDGES)
-        performance_summary = (
-            f"{len(history)} prior answers recorded; most recently selected "
-            f"'{selected_option}' for question {question_id}."
-        )
-        try:
-            plan = await self.path_chain.ainvoke(
-                {
-                    "nodes_summary": nodes_summary,
-                    "edges_summary": edges_summary,
-                    "performance_summary": performance_summary,
-                }
-            )
-            ordered = [
-                nid for nid in plan.ordered_node_ids if nid in curriculum.NODE_LABELS
-            ]
-            for nid in curriculum.ALL_NODE_IDS:
-                if nid not in ordered:
-                    ordered.append(nid)
-            # Pin FIRST_RECOMMENDED_NODE_ID to the front regardless of what
-            # the LLM picked. It's a logically valid prerequisite-ordering
-            # call (e.g. "teach linear_algebra before gradient_descent"),
-            # but curriculum.LESSONS only has hand-authored misconception +
-            # slider-pivot content for gradient_descent/chain_rule — every
-            # other node falls through to a generic canned lesson. Since the
-            # recommended (blue) node is exactly what the judge clicks next
-            # (SKILLS.md §4 Phase 2), it must land on a node the script
-            # actually covers. This still lets the LLM's call shape the rest
-            # of the path, just not override the one node the demo depends
-            # on being right.
-            pinned = curriculum.FIRST_RECOMMENDED_NODE_ID
-            if pinned in ordered:
-                ordered.remove(pinned)
-            ordered.insert(0, pinned)
-            confidence_delta = plan.confidence_delta
-        except Exception:
-            # deterministic fallback ordering: curriculum's own scripted
-            # recommendation, guaranteed to hit the SKILLS.md demo beats.
-            ordered = [curriculum.FIRST_RECOMMENDED_NODE_ID] + [
-                nid
-                for nid in curriculum.ALL_NODE_IDS
-                if nid != curriculum.FIRST_RECOMMENDED_NODE_ID
-            ]
-            confidence_delta = confidence_score - 30.0
-
-        recommended_id = ordered[0] if ordered else None
-        nodes = curriculum.build_full_nodes(recommended_id)
-        for node in nodes:
-            self._node_status[node.id] = node.status
-        edges = curriculum.ALL_EDGES
-
-        self._confidence_score = _clamp(30.0 + confidence_delta)
-
-        return OnboardingAnswerResponse(
-            next_question=None,
-            nodes=nodes,
-            edges=edges,
-            confidence_score=self._confidence_score,
-            recommended_next_node_id=recommended_id,
+        return await self._finalize_onboarding_path(
+            selected_option=selected_option,
+            question_id=question_id,
+            history=history,
+            confidence_score=confidence_score,
+            learning_goal=learning_goal,
+            graph=None,
         )
 
     async def start_lesson(self, node_id: str) -> LessonStartResponse:
-        label = curriculum.NODE_LABELS.get(node_id, node_id)
+        label = self._active_labels().get(node_id, node_id)
         prereq_labels = ", ".join(
-            curriculum.NODE_LABELS.get(p, p) for p in self._prereqs_of(node_id)
+            self._active_labels().get(p, p) for p in self._prereqs_of(node_id)
         ) or "(none)"
 
         try:
@@ -441,7 +920,7 @@ class LangGraphTutorEngine:
     async def grade_lesson_answer(
         self, node_id: str, question_id: str, selected_option: str
     ) -> LessonAnswerResponse:
-        label = curriculum.NODE_LABELS.get(node_id, node_id)
+        label = self._active_labels().get(node_id, node_id)
         cached = self._lesson_cache.get((node_id, question_id))
 
         if cached:
@@ -480,12 +959,12 @@ class LangGraphTutorEngine:
         if grade.correct:
             self._node_status[node_id] = "mastered"
             self._confidence_score = _clamp(self._confidence_score + 7.0)
-            # Prefer curriculum's hand-scripted handoff (e.g.
-            # gradient_descent -> chain_rule) when this node has one — it's
-            # the exact node the SKILLS.md §4 step 10 "Next recommended"
-            # card narrates. Only fall back to generic prereq-BFS selection
-            # for nodes outside the two scripted lessons.
-            scripted_lesson = curriculum.LESSONS.get(node_id)
+            # Prefer curriculum's hand-scripted handoff only for demo-graph
+            # nodes (gradient_descent -> chain_rule). Custom-topic graphs
+            # always use prereq-aware next-node selection.
+            scripted_lesson = (
+                None if self._topic_graph else curriculum.LESSONS.get(node_id)
+            )
             recommended_id = (
                 scripted_lesson.next_node_id if scripted_lesson else None
             ) or self._pick_next_recommended(exclude_id=node_id)
