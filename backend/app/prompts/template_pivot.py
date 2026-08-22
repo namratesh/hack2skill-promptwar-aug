@@ -19,10 +19,14 @@ config MUST look like: {{"min": <number>, "max": <number>, "step": <number>, \
 "caption": <short string shown under the slider, e.g. "Drag to see the effect.">}}
 - "code_playground": for concepts best fixed by seeing/editing a small code \
 snippet (e.g. backprop chain-rule composition, gradient computation). \
-config MUST look like: {{"starter_code": <short code string>, \
-"language": "python", "caption": <short string>}}
+config MUST look like: {{"code": <short runnable snippet>, \
+"starter_code": <same snippet>, "language": "javascript" or "python", \
+"caption": <short string telling the learner to edit and press Run>}} \
+Prefer JavaScript with console.log so the snippet can run in the browser. \
+Always put the full snippet in BOTH `code` and `starter_code` — never leave them empty.
 - "text_mcq": fallback if neither fits — a retry MCQ. \
-config MUST look like: {{"options": [<4 strings>], "correct_index": <int>}}
+config MUST look like: {{"text": <the question>, "options": [<4 strings>], \
+"correct_index": <int>}}
 
 Bias towards "interactive_slider" for numeric/hyperparameter misconceptions — \
 it is the flagship demo interaction for this product. Only use \

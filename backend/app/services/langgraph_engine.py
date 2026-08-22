@@ -204,6 +204,37 @@ def _slugify_topic(text: str) -> str:
     return slug[:40] or "topic"
 
 
+def _normalize_template(template: TemplateConfig) -> TemplateConfig:
+    """Fill fields the frontend actually reads so LLM/canned configs render."""
+    cfg = dict(template.config or {})
+    tid = template.template_id
+    if tid == "code_playground":
+        code = cfg.get("code") or cfg.get("starter_code") or ""
+        cfg["code"] = code
+        cfg["starter_code"] = code
+        cfg.setdefault("language", "javascript")
+        cfg.setdefault("caption", "Edit the code, then press Run.")
+    elif tid == "text_mcq":
+        options = cfg.get("options") or cfg.get("mcq_options") or []
+        if isinstance(options, str):
+            options = [options]
+        cfg["options"] = list(options)
+        cfg.setdefault("text", cfg.get("question") or "Which of these is correct?")
+        cfg.setdefault("question_id", "mcq")
+    elif tid == "interactive_slider":
+        cfg.setdefault("min", 0)
+        cfg.setdefault("max", 10)
+        cfg.setdefault("step", 1)
+        cfg.setdefault("label", "Adjust the value")
+        cfg.setdefault("caption", "Drag to see the effect.")
+        lo = cfg.get("min", 0)
+        hi = cfg.get("max", 10)
+        cfg.setdefault("default_value", round((lo + hi) / 2))
+        cfg.setdefault("optimal_min", lo)
+        cfg.setdefault("optimal_max", hi)
+    return TemplateConfig(template_id=tid, config=cfg)
+
+
 # Preset picker labels from the frontend TopicSelect. These keep the
 # SKILLS.md demo graph (gradient_descent / chain_rule). Anything typed in
 # "Other" is a custom topic and gets its own graph.
@@ -913,9 +944,13 @@ class LangGraphTutorEngine:
 
         template = TemplateConfig(
             template_id="text_mcq",
-            config={"question_id": question_id, "options": content.mcq_options},
+            config={
+                "question_id": question_id,
+                "text": f"Based on the explanation above, which statement about {label} is correct?",
+                "options": content.mcq_options,
+            },
         )
-        return LessonStartResponse(explanation=content.explanation, template=template)
+        return LessonStartResponse(explanation=content.explanation, template=_normalize_template(template))
 
     async def grade_lesson_answer(
         self, node_id: str, question_id: str, selected_option: str
@@ -987,7 +1022,9 @@ class LangGraphTutorEngine:
         return LessonAnswerResponse(
             correct=False,
             misconception=misconception,
-            template=TemplateConfig(template_id=pivot.template_id, config=pivot.config),
+            template=_normalize_template(
+                TemplateConfig(template_id=pivot.template_id, config=pivot.config)
+            ),
             node_status_update=NodeStatusUpdate(id=node_id, status="gap"),
             confidence_score=self._confidence_score,
             recommended_next_node_id=None,
@@ -1023,8 +1060,10 @@ class LangGraphTutorEngine:
 
         template = None
         if result.suggest_template and result.template_id:
-            template = TemplateConfig(
-                template_id=result.template_id, config=result.template_config
+            template = _normalize_template(
+                TemplateConfig(
+                    template_id=result.template_id, config=result.template_config
+                )
             )
 
         return ChatFreetextResponse(

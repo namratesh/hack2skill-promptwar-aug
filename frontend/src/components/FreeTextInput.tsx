@@ -32,28 +32,39 @@ export default function FreeTextInput({ nodeId, onTypingChange }: Props) {
     setMessage('');
     updateTyping(true);
 
-    const res = await chatFreetext({
-      node_id: nodeId,
-      message: trimmed,
-      history: newHistory,
-    });
+    try {
+      const res = await chatFreetext({
+        node_id: nodeId,
+        message: trimmed,
+        history: newHistory,
+      });
 
-    addChatMessage({ role: 'assistant', text: res.reply, timestamp: Date.now() });
-    if (res.template) setTemplate(res.template);
-    if (res.node_status_update) {
-      updateNodeStatus(res.node_status_update.id, res.node_status_update.status);
+      addChatMessage({ role: 'assistant', text: res.reply, timestamp: Date.now() });
+      if (res.template) setTemplate(res.template);
+      if (res.node_status_update) {
+        updateNodeStatus(res.node_status_update.id, res.node_status_update.status);
+      }
+    } catch {
+      addChatMessage({
+        role: 'assistant',
+        text: "I couldn't send that — try again in a moment.",
+        timestamp: Date.now(),
+      });
+    } finally {
+      updateTyping(false);
     }
-    updateTyping(false);
   }
 
   return (
     <div className="bg-card">
       <form onSubmit={handleSubmit} className="flex items-center gap-2 p-3">
         <input
+          type="text"
           value={message}
           onChange={(e) => setMessage(e.target.value)}
-          placeholder="Ask anything — e.g. What happens if my learning rate is too high?"
-          className="flex-1 text-sm px-3 py-2.5 rounded-lg border border-border focus:outline-none focus:ring-2 focus:ring-blue-400"
+          disabled={typing}
+          placeholder="Ask a question about this topic…"
+          className="flex-1 text-sm px-3 py-2.5 rounded-lg border border-border bg-background text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-blue-400 disabled:opacity-60"
         />
         <button
           type="submit"

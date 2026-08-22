@@ -273,7 +273,11 @@ class LessonContent:
     def mcq_template(self) -> TemplateConfig:
         return TemplateConfig(
             template_id="text_mcq",
-            config={"question_id": self.question_id, "options": self.options},
+            config={
+                "question_id": self.question_id,
+                "text": "Based on the explanation above, which of these is correct?",
+                "options": self.options,
+            },
         )
 
 

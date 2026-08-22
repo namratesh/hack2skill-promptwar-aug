@@ -4,15 +4,15 @@ import { cn } from '@/lib/utils';
 
 export interface SliderConfig {
   question_id?: string;
-  label: string;
-  caption: string;
-  min: number;
-  max: number;
-  step: number;
+  label?: string;
+  caption?: string;
+  min?: number;
+  max?: number;
+  step?: number;
   unit?: string;
-  optimal_min: number;
-  optimal_max: number;
-  default_value: number;
+  optimal_min?: number;
+  optimal_max?: number;
+  default_value?: number;
 }
 
 interface Props {
@@ -47,15 +47,26 @@ function formatCompact(v: number) {
   return `${v}`;
 }
 
+function num(v: number | undefined, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+}
+
 export default function InteractiveSlider({ config, onSubmit, disabled }: Props) {
-  const [value, setValue] = useState(config.default_value);
-  const isOptimal = value >= config.optimal_min && value <= config.optimal_max;
-  const trace = useMemo(() => buildLossTrace(value, config.max), [value, config.max]);
+  const min = num(config.min, 0);
+  const max = num(config.max, 10);
+  const step = num(config.step, 1);
+  const defaultValue = num(config.default_value, Math.round((min + max) / 2));
+  const optimalMin = num(config.optimal_min, min + step);
+  const optimalMax = num(config.optimal_max, max - step);
+
+  const [value, setValue] = useState<number>(defaultValue);
+  const isOptimal = value >= optimalMin && value <= optimalMax;
+  const trace = useMemo(() => buildLossTrace(value, max || 1), [value, max]);
 
   return (
     <div className="rounded-xl border border-border bg-card p-5 shadow-sm">
       <div className="flex items-baseline justify-between mb-1">
-        <h3 className="text-sm font-semibold text-foreground">{config.label}</h3>
+        <h3 className="text-sm font-semibold text-foreground">{config.label || 'Adjust the value'}</h3>
         <span className="text-sm font-mono font-bold text-blue-600">
           {value}
           {config.unit ?? ''}
@@ -65,9 +76,9 @@ export default function InteractiveSlider({ config, onSubmit, disabled }: Props)
 
       <input
         type="range"
-        min={config.min}
-        max={config.max}
-        step={config.step}
+        min={min}
+        max={max}
+        step={step}
         value={value}
         disabled={disabled}
         onChange={(e) => setValue(Number(e.target.value))}
@@ -104,7 +115,7 @@ export default function InteractiveSlider({ config, onSubmit, disabled }: Props)
       >
         {isOptimal
           ? 'Loss curve is converging smoothly — this looks stable.'
-          : value > config.optimal_max
+          : value > optimalMax
             ? 'Loss is diverging — the step size is too large.'
             : 'Loss is barely moving — the step size is too small.'}
       </p>

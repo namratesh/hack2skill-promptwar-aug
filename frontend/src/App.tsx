@@ -144,10 +144,10 @@ function App() {
             <motion.div
               key={uiPhase === 'onboarding' || !activeNodeId ? 'onboarding' : `lesson-${activeNodeId}`}
               initial={{ opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
+              animate={{ opacity: 1, y: 0, pointerEvents: 'auto' }}
+              exit={{ opacity: 0, y: -8, pointerEvents: 'none' }}
               transition={{ duration: 0.25, ease: 'easeOut' }}
-              className="absolute inset-0 flex flex-col h-full"
+              className="absolute inset-0 flex flex-col h-full min-h-0"
             >
               {uiPhase === 'onboarding' || !activeNodeId ? (
                 <OnboardingWizard onFinished={handleOnboardingFinished} />

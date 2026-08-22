@@ -146,7 +146,8 @@ export default function OnboardingWizard({ onFinished }: Props) {
           <h2 className="text-lg font-semibold text-foreground mb-5 leading-snug">{question.text}</h2>
 
           <div className="flex flex-col gap-3">
-            {question.options.map((opt) => (
+            {Array.isArray(question.options) && question.options.length > 0 ? (
+              question.options.map((opt) => (
               <button
                 key={opt}
                 onClick={() => handleSelect(opt)}
@@ -161,7 +162,12 @@ export default function OnboardingWizard({ onFinished }: Props) {
               >
                 {opt}
               </button>
-            ))}
+              ))
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Answer choices didn’t load. Go back and pick the topic again, or type it under Other.
+              </p>
+            )}
           </div>
         </motion.div>
       </AnimatePresence>

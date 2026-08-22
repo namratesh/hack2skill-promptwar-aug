@@ -100,10 +100,10 @@ export default function ChatPanel({ nodeId, onContinue }: Props) {
   }
 
   return (
-    <div className="flex flex-col h-full">
+    <div className="flex flex-col h-full min-h-0 overflow-hidden">
       <MisconceptionBanner />
 
-      <div className="flex-1 overflow-y-auto px-6 py-5">
+      <div className="flex-1 min-h-0 overflow-y-auto px-6 py-5">
         <div className="flex items-center gap-2 mb-4">
           <span className="text-[10px] font-bold uppercase tracking-wide text-blue-600 bg-blue-100 px-2 py-0.5 rounded-full">
             Lesson
@@ -144,7 +144,7 @@ export default function ChatPanel({ nodeId, onContinue }: Props) {
         )}
       </div>
 
-      <div>
+      <div className="shrink-0 border-t border-border bg-card z-10">
         <ConversationHistory typing={chatTyping} />
         <FreeTextInput nodeId={nodeId} onTypingChange={setChatTyping} />
       </div>

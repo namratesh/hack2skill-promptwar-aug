@@ -22,9 +22,11 @@ X" — a tunable/visual question). False for purely conceptual questions.
 5. `template_id`: one of "interactive_slider", "code_playground", "text_mcq" \
 if `suggest_template` is true, else null.
 6. `template_config`: a small config dict matching the chosen template_id's \
-shape (slider: min/max/step/label/caption; code_playground: \
-starter_code/language/caption; text_mcq: options/correct_index), or an empty \
-dict if `suggest_template` is false.
+shape (slider: min/max/step/label/caption/default_value/optimal_min/optimal_max; \
+code_playground: code AND starter_code (same snippet), language, caption; \
+text_mcq: text, options, correct_index), or an empty \
+dict if `suggest_template` is false. For coding topics prefer language \
+"javascript" with a short runnable snippet that uses console.log.
 
 Current node id (may be null if learner is between lessons): {node_id}
 """

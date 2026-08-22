@@ -232,6 +232,7 @@ function fallbackLessonStart(req: LessonStartRequest): LessonStartResponse {
       template_id: 'text_mcq',
       config: {
         question_id: `${req.node_id}-mcq`,
+        text: `Which statement best describes ${label}?`,
         options: [
           `The accurate description of ${label}`,
           'An unrelated distractor',

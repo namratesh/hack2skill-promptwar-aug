@@ -163,8 +163,10 @@ class StubTutorEngine:
                     template_id="code_playground",
                     config={
                         "node_id": "learning_rate",
+                        "language": "python",
                         "starter_code": "learning_rate = 0.1  # try lowering this\nfor step in range(steps):\n    weights -= learning_rate * gradient(weights)",
-                        "caption": "Tweak the learning rate and watch the loss curve.",
+                        "code": "learning_rate = 0.1  # try lowering this\nfor step in range(steps):\n    weights -= learning_rate * gradient(weights)",
+                        "caption": "Tweak the learning rate, then press Run.",
                     },
                 ),
                 node_status_update=NodeStatusUpdate(id="learning_rate", status="gap"),

@@ -14,8 +14,8 @@ export default function ConversationHistory({ typing = false }: Props) {
   const chatHistory = useLearnerStore((s) => s.chatHistory);
 
   return (
-    <div className="border-t border-border bg-card px-4 pt-3">
-      <div className="max-h-64 min-h-[4rem] overflow-y-auto space-y-2 pb-2">
+    <div className="bg-card px-4 pt-3">
+      <div className="max-h-28 min-h-[2.5rem] overflow-y-auto space-y-2 pb-2">
         {chatHistory.length === 0 && !typing ? (
           <p className="text-xs text-muted-foreground italic py-2">
             No messages yet — ask a question below.
