@@ -9,6 +9,7 @@ Groq connection details.
 from functools import lru_cache
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Resolve backend/.env by file location (not cwd) so this works whether
@@ -39,7 +40,29 @@ class Settings(BaseSettings):
     # so the backend's own timeout error wins the race.
     tutor_engine_timeout_seconds: float = 4.0
 
-    cors_allow_origins: list[str] = ["http://localhost:5173"]
+    # Comma-separated in env (CORS_ALLOW_ORIGINS). Starlette returns 400
+    # "Disallowed CORS origin" on OPTIONS if the browser Origin is missing.
+    cors_allow_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "https://hack2skill-promptwar-aug-g76a.vercel.app",
+        "https://hack2skill-promptwar-aug.vercel.app",
+        "*"
+    ]
+    # Preview / hashed Vercel URLs (Origin: https://<project>-<hash>.vercel.app).
+    cors_allow_origin_regex: str = r"https://([a-z0-9-]+\.)*vercel\.app"
+
+    @field_validator("cors_allow_origins", mode="before")
+    @classmethod
+    def split_cors_origins(cls, value: object) -> object:
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped.startswith("["):
+                import json
+
+                return json.loads(stripped)
+            return [part.strip() for part in stripped.split(",") if part.strip()]
+        return value
 
     # Which tutor_engine implementation get_tutor_engine() returns.
     # "langgraph" = real Groq-backed engine (default). "stub" = deterministic
