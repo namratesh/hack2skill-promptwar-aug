@@ -13,8 +13,11 @@ from app.schemas import (
     ChatFreetextResponse,
     LessonAnswerResponse,
     LessonStartResponse,
+    NodeStatusUpdate,
     OnboardingAnswerResponse,
+    TemplateConfig,
 )
+from app.services import curriculum
 
 
 class TutorEngineProtocol(Protocol):
@@ -33,6 +36,17 @@ class TutorEngineProtocol(Protocol):
     ) -> ChatFreetextResponse: ...
 
 
+# Canned confidence baseline per node, used by grade_lesson_answer. A correct
+# answer bumps +7 from this baseline (matches SKILLS.md §4 step 10's
+# "34% -> 41%" beat for the gradient_descent -> chain_rule handoff).
+_CONFIDENCE_BASELINE_BY_NODE: dict[str, float] = {
+    "gradient_descent": 34.0,
+    "chain_rule": 41.0,
+}
+_DEFAULT_CONFIDENCE_BASELINE = 30.0
+_CONFIDENCE_BUMP = 7.0
+
+
 class StubTutorEngine:
     """Canned-data implementation so routers/frontend can be exercised
     end-to-end before the real LangGraph engine lands."""
@@ -40,20 +54,123 @@ class StubTutorEngine:
     async def grade_onboarding_answer(
         self, question_id: str, selected_option: str, step: int, history: list
     ) -> OnboardingAnswerResponse:
-        raise NotImplementedError("Agent 1: wire to curriculum.py question bank")
+        correct = curriculum.is_answer_correct(question_id, selected_option)
+        next_question = curriculum.next_onboarding_question(step, correct)
+        confidence_score = curriculum.CONFIDENCE_BY_STEP.get(
+            min(step, curriculum.TOTAL_ONBOARDING_STEPS),
+            curriculum.CONFIDENCE_BY_STEP[curriculum.TOTAL_ONBOARDING_STEPS],
+        )
+
+        if step < 2:
+            # Before Q2 is answered, the graph hasn't "woken up" yet.
+            nodes, edges = [], []
+        elif step < curriculum.TOTAL_ONBOARDING_STEPS:
+            # Right after Q2 (and through Q3/Q4): 2 gap + 3 locked nodes.
+            nodes = curriculum.build_initial_nodes()
+            edges = curriculum.build_initial_edges()
+        else:
+            # Q5 done: full 10-node graph, path generated, first node
+            # recommended (turns blue).
+            nodes = curriculum.build_full_nodes(curriculum.FIRST_RECOMMENDED_NODE_ID)
+            edges = curriculum.ALL_EDGES
+
+        recommended_next_node_id = (
+            curriculum.FIRST_RECOMMENDED_NODE_ID
+            if step >= curriculum.TOTAL_ONBOARDING_STEPS
+            else None
+        )
+
+        return OnboardingAnswerResponse(
+            next_question=next_question,
+            nodes=nodes,
+            edges=edges,
+            confidence_score=confidence_score,
+            recommended_next_node_id=recommended_next_node_id,
+        )
 
     async def start_lesson(self, node_id: str) -> LessonStartResponse:
-        raise NotImplementedError("Agent 1: return canned explanation + template")
+        lesson = curriculum.get_lesson(node_id)
+        return LessonStartResponse(
+            explanation=lesson.explanation,
+            template=lesson.mcq_template(),
+        )
 
     async def grade_lesson_answer(
         self, node_id: str, question_id: str, selected_option: str
     ) -> LessonAnswerResponse:
-        raise NotImplementedError("Agent 1: return canned grading result")
+        lesson = curriculum.get_lesson(node_id)
+        correct = selected_option.strip() == lesson.correct_option
+        baseline = _CONFIDENCE_BASELINE_BY_NODE.get(node_id, _DEFAULT_CONFIDENCE_BASELINE)
+
+        if correct:
+            next_node_id = curriculum.recommended_after(node_id)
+            return LessonAnswerResponse(
+                correct=True,
+                misconception=None,
+                template=None,
+                node_status_update=NodeStatusUpdate(id=node_id, status="mastered"),
+                confidence_score=baseline + _CONFIDENCE_BUMP,
+                recommended_next_node_id=next_node_id,
+            )
+
+        return LessonAnswerResponse(
+            correct=False,
+            misconception=lesson.misconception,
+            template=lesson.pivot_template,
+            node_status_update=NodeStatusUpdate(id=node_id, status="gap"),
+            confidence_score=baseline,
+            recommended_next_node_id=None,
+        )
 
     async def handle_freetext(
         self, node_id: Optional[str], message: str, history: list
     ) -> ChatFreetextResponse:
-        raise NotImplementedError("Agent 1: return canned freetext reply")
+        lowered = message.lower()
+
+        if "learning rate" in lowered:
+            return ChatFreetextResponse(
+                reply=(
+                    "If your learning rate is too high, each gradient descent step "
+                    "overshoots the minimum of the loss surface — instead of "
+                    "smoothly converging, the loss can oscillate wildly or diverge "
+                    "entirely. Try dropping it by 10x and watch the loss curve "
+                    "stabilize in the playground below."
+                ),
+                template=TemplateConfig(
+                    template_id="code_playground",
+                    config={
+                        "node_id": "learning_rate",
+                        "starter_code": "learning_rate = 0.1  # try lowering this\nfor step in range(steps):\n    weights -= learning_rate * gradient(weights)",
+                        "caption": "Tweak the learning rate and watch the loss curve.",
+                    },
+                ),
+                node_status_update=NodeStatusUpdate(id="learning_rate", status="gap"),
+            )
+
+        if "overfit" in lowered or "regulariz" in lowered:
+            return ChatFreetextResponse(
+                reply=(
+                    "Overfitting happens when a model memorizes training data instead "
+                    "of learning generalizable patterns. Regularization techniques "
+                    "like L2 weight decay or dropout discourage the model from relying "
+                    "too heavily on any single feature or weight."
+                ),
+                template=None,
+                node_status_update=NodeStatusUpdate(
+                    id="overfitting_regularization", status="gap"
+                ),
+            )
+
+        return ChatFreetextResponse(
+            reply=(
+                "Good question. Based on your current progress, I'd suggest "
+                "revisiting the highlighted nodes on your knowledge graph — ask me "
+                "about any of them (e.g. 'gradient descent', 'learning rate', "
+                "'overfitting') and I'll dig in with an example."
+            ),
+            template=None,
+            node_status_update=None,
+        )
 
 
 def get_tutor_engine() -> TutorEngineProtocol:

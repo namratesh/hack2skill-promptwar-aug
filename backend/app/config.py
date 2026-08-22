@@ -1,0 +1,50 @@
+"""
+App configuration. Loads GROQ_API_KEY / GROQ_BASE_URL (and the two model
+name overrides already present in backend/.env) via pydantic-settings.
+
+Agent 2 (LangGraph engine) should import `settings` from here rather than
+reading os.environ directly, so there is a single source of truth for the
+Groq connection details.
+"""
+from functools import lru_cache
+from pathlib import Path
+
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Resolve backend/.env by file location (not cwd) so this works whether
+# uvicorn is launched from the repo root, from backend/, or from a
+# Docker WORKDIR that maps backend/ -> /app (Agent 4's container).
+_BACKEND_DIR = Path(__file__).resolve().parent.parent
+_ENV_FILE = _BACKEND_DIR / ".env"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=str(_ENV_FILE),
+        env_file_encoding="utf-8",
+        extra="ignore",
+        case_sensitive=False,
+    )
+
+    groq_api_key: str = ""
+    groq_base_url: str = "https://api.groq.com/openai/v1"
+
+    # Optional model overrides — present in backend/.env, consumed by
+    # Agent 2's engine. Kept here so there's one settings object for both.
+    gpt_model: str = "openai/gpt-oss-120b"
+    gpt_small_model: str = "openai/gpt-oss-20b"
+
+    # Backend-side timeout for every tutor_engine call (seconds). Keep this
+    # BELOW the frontend's AbortController timeout (~4.5s per AGENTS_PLAN.md)
+    # so the backend's own timeout error wins the race.
+    tutor_engine_timeout_seconds: float = 4.0
+
+    cors_allow_origins: list[str] = ["http://localhost:5173"]
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()
+
+
+settings = get_settings()
