@@ -3,9 +3,6 @@ __pycache__/
 *.py[codz]
 *$py.class
 
-SKILLS.md
-AGENTS_PLAN.md
-SKILLS.md
 # C extensions
 *.so
 
