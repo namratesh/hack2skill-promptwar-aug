@@ -285,7 +285,12 @@ LESSONS: dict[str, LessonContent] = {
             "minimize a model's loss function. At each step, it computes the "
             "gradient (the direction of steepest increase) of the loss with "
             "respect to the weights, then updates the weights in the "
-            "*opposite* direction, scaled by the learning rate."
+            "*opposite* direction, scaled by the learning rate. Picture "
+            "walking downhill in thick fog: you can't see the valley, but "
+            "you can feel the slope under your feet, so you take a step "
+            "proportional to that slope — e.g. a gradient of 4 with a "
+            "learning rate of 0.1 moves the weight by 0.4, and the step "
+            "shrinks automatically as the slope flattens near the minimum."
         ),
         question_id="gradient_descent_mcq1",
         options=[
@@ -321,7 +326,10 @@ LESSONS: dict[str, LessonContent] = {
             "if y = f(g(x)), then dy/dx = f'(g(x)) * g'(x). In neural networks, "
             "this is exactly how backpropagation computes how a change deep in "
             "the network affects the final loss — by multiplying local "
-            "derivatives layer by layer, back to front."
+            "derivatives layer by layer, back to front. For example, with "
+            "f(u) = u^2 and g(x) = x + 1, at x = 2 we get g(2) = 3, "
+            "f'(g(2)) = 2*3 = 6, g'(x) = 1, so dy/dx = 6 * 1 = 6 — the same "
+            "layer-by-layer multiplication backprop performs at every weight."
         ),
         question_id="chain_rule_mcq1",
         options=[
@@ -372,6 +380,10 @@ def get_lesson(node_id: str) -> LessonContent:
         node_id=node_id,
         explanation=(
             f"{label} is a core building block on your learning path. "
+            f"For example, imagine two models trained on the same data that "
+            f"differ only in how they handle {label.lower()} — comparing "
+            f"their behavior side by side is exactly how you'd notice the "
+            f"concrete effect {label} has on training. "
             f"Let's check your understanding with a quick question."
         ),
         question_id=f"{node_id}_mcq1",
