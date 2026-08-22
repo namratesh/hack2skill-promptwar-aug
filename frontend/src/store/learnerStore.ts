@@ -37,6 +37,10 @@ export interface LearnerStore {
   uiPhase: 'onboarding' | 'learning';
   activeNodeId: string | null;
 
+  // Pre-diagnostic topic selection — persisted so a mid-demo refresh doesn't
+  // re-ask "what do you want to learn" once it's already been answered.
+  learningGoal: string | null;
+
   // Actions
   updateNodeStatus: (id: string, status: NodeStatus) => void;
   setMisconception: (text: string) => void;
@@ -49,6 +53,7 @@ export interface LearnerStore {
   triggerCelebration: (nodeId: string) => void;
   dismissCelebration: () => void;
   goToLesson: (nodeId: string) => void;
+  setLearningGoal: (goal: string) => void;
   resetLearner: () => void;
 }
 
@@ -66,6 +71,7 @@ const initialState = {
   currentTemplate: null as TemplateConfig | null,
   uiPhase: 'onboarding' as 'onboarding' | 'learning',
   activeNodeId: null as string | null,
+  learningGoal: null as string | null,
 };
 
 export const useLearnerStore = create<LearnerStore>()(
@@ -108,6 +114,8 @@ export const useLearnerStore = create<LearnerStore>()(
       dismissCelebration: () => set({ showCelebration: false }),
 
       goToLesson: (nodeId) => set({ uiPhase: 'learning', activeNodeId: nodeId }),
+
+      setLearningGoal: (goal) => set({ learningGoal: goal }),
 
       resetLearner: () => set({ ...initialState }),
     }),
