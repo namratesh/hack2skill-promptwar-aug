@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --background: 240 20% 99%;
+  --foreground: 240 10% 10%;
+  --card: 0 0% 100%;
+  --border: 240 10% 88%;
+  --primary: 258 90% 66%;
+  --muted: 240 10% 96%;
+  --muted-foreground: 240 5% 45%;
+
+  /* Node status colors — SKILLS.md §3/§4 */
+  --node-locked: 220 9% 70%;
+  --node-gap: 0 84% 60%;
+  --node-in-progress: 45 93% 55%;
+  --node-mastered: 142 71% 45%;
+  --node-recommended: 217 91% 60%;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  -webkit-font-smoothing: antialiased;
+}
+
+.react-flow__attribution {
+  display: none;
+}
