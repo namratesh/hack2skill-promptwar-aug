@@ -169,7 +169,7 @@ export const FALLBACK_LESSONS: Record<string, FallbackLesson> = {
   },
   'backpropagation': {
     explanation:
-      'Backpropagation is the chain rule applied layer by layer. Once the loss is computed at the output, backprop walks backward through the network, multiplying local derivatives together to figure out exactly how much each weight contributed to the error.',
+      'Backpropagation is the chain rule applied layer by layer. Once the loss is computed at the output, backprop walks backward through the network, multiplying local derivatives together to figure out exactly how much each weight contributed to the error. For example, in a tiny 2-layer network if the output error is 2, the last layer’s local derivative is 0.5, and the hidden layer’s local derivative is 3, the gradient reaching that hidden weight is 2 × 0.5 × 3 = 3 — each layer just multiplies in its own local slope.',
     template: {
       template_id: 'text_mcq',
       config: {
@@ -187,7 +187,7 @@ export const FALLBACK_LESSONS: Record<string, FallbackLesson> = {
   },
   'chain-rule': {
     explanation:
-      'The Chain Rule lets you differentiate a composition of functions: if y = f(g(x)), then dy/dx = f’(g(x)) · g’(x). Deep networks are just long compositions of functions, which is exactly why the Chain Rule is the mathematical backbone of training them.',
+      'The Chain Rule lets you differentiate a composition of functions: if y = f(g(x)), then dy/dx = f’(g(x)) · g’(x). Deep networks are just long compositions of functions, which is exactly why the Chain Rule is the mathematical backbone of training them. For example, with f(x) = x² and g(x) = x + 1, at x = 2: g(2) = 3, f’(g(2)) = 2·3 = 6, g’(x) = 1, so dy/dx = 6 · 1 = 6.',
     template: {
       template_id: 'text_mcq',
       config: {
