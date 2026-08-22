@@ -4,12 +4,16 @@ import { onboardingAnswer } from '@/lib/api';
 import { ONBOARDING_Q1 } from '@/lib/fallbackContent';
 import { useLearnerStore } from '@/store/learnerStore';
 import { cn } from '@/lib/utils';
+import TopicSelect from './TopicSelect';
 
 interface Props {
   onFinished: () => void;
 }
 
 export default function OnboardingWizard({ onFinished }: Props) {
+  const learningGoal = useLearnerStore((s) => s.learningGoal);
+  const [goalChosen, setGoalChosen] = useState(!!learningGoal);
+
   const [step, setStep] = useState(1);
   const [question, setQuestion] = useState<Question>(ONBOARDING_Q1);
   const [history, setHistory] = useState<any[]>([]);
@@ -21,6 +25,10 @@ export default function OnboardingWizard({ onFinished }: Props) {
   const setConfidenceScore = useLearnerStore((s) => s.setConfidenceScore);
   const setRecommendedNextNodeId = useLearnerStore((s) => s.setRecommendedNextNodeId);
   const recommendedNextNodeId = useLearnerStore((s) => s.recommendedNextNodeId);
+
+  if (!goalChosen) {
+    return <TopicSelect onSelected={() => setGoalChosen(true)} />;
+  }
 
   async function handleSelect(option: string) {
     if (submitting) return;
@@ -92,6 +100,9 @@ export default function OnboardingWizard({ onFinished }: Props) {
             {question.difficulty}
           </span>
         </div>
+        {learningGoal && (
+          <p className="text-xs text-muted-foreground mb-2">Personalizing for: {learningGoal}</p>
+        )}
         <div className="w-full h-1.5 bg-muted rounded-full overflow-hidden">
           <div
             className="h-full bg-blue-500 transition-all duration-500"
