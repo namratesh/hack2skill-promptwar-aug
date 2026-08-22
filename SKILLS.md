@@ -126,3 +126,23 @@ interface LearnerStore {
 *Say this verbatim while clicking through the demo:*
 
 > *"Most AI tutors just generate text. Aether builds a living map of your brain. Watch—I'll answer this MCQ wrong on purpose. [Clicks wrong.] Look at the banner: it doesn't say 'Incorrect.' It says I confused the optimizer with the learning rule. That's the misconception interceptor. Now, notice the UI doesn't give me another paragraph—it completely mutates into an interactive slider to fix that exact gap. [Drags slider, answers correctly.] Watch the node turn green, the confidence score animate up, and the system instantly serves the next recommended step. We're not just answering questions; we're dynamically restructuring knowledge in real-time."*
+
+---
+
+### 9. Judging Rubric (Score = Sum of All 6 Parameters — None Ignored)
+
+| Impact | Parameter | What it measures |
+| :--- | :--- | :--- |
+| **High** | Problem Statement Alignment | Targets the core challenge, user needs & objectives |
+| **High** | Code Quality | Clean, readable & well-structured code |
+| **Medium** | Security | Safe practices, avoids common vulnerabilities |
+| **Medium** | Efficiency | Optimal use of time & memory |
+| **Low** | Testing | Easily testable & maintainable code |
+| **Low** | Accessibility | Usable for diverse users & environments |
+
+**Priority order while building/reviewing:**
+1. Nail Problem Statement Alignment + Code Quality first (High Impact) — these move the leaderboard most.
+2. Don't skip Security (protect the Groq API key server-side, validate `/api/chat` input, no secrets in frontend bundle) or Efficiency (avoid wasteful re-renders/re-fetches, sane model choice per call) — still Medium Impact.
+3. Once the scripted demo (§4) works end-to-end, spend remaining time on Testing (a few meaningful tests) and Accessibility (semantic HTML, keyboard nav, sufficient color contrast on the graph's Red/Yellow/Green nodes) — Low Impact individually, but they're what separates close scores.
+
+This doesn't override §5's resilience shortcuts (fallback content, timeouts) — it means the shortcuts themselves should stay clean and secure rather than sloppy, since Code Quality is scored High Impact, not treated as optional polish.

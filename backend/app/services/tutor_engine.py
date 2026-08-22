@@ -173,7 +173,30 @@ class StubTutorEngine:
         )
 
 
+_engine_instance: Optional[TutorEngineProtocol] = None
+
+
 def get_tutor_engine() -> TutorEngineProtocol:
-    """Factory — swap StubTutorEngine for LangGraphTutorEngine here once
-    Agent 2's engine is ready and merged. Keep this a one-line change."""
-    return StubTutorEngine()
+    """Singleton factory. Returns the real Groq-backed LangGraphTutorEngine
+    by default; set TUTOR_ENGINE=stub in backend/.env to force the
+    deterministic StubTutorEngine (zero network dependency, guaranteed to
+    hit the exact SKILLS.md demo numbers — useful as a judge-day fallback).
+
+    Must be a singleton, not constructed per-request: LangGraphTutorEngine
+    keeps node/confidence state as instance attributes (see its module
+    docstring), so a fresh instance per call would reset that state on
+    every request.
+    """
+    global _engine_instance
+    if _engine_instance is not None:
+        return _engine_instance
+
+    from app.config import settings
+
+    if settings.tutor_engine == "stub":
+        _engine_instance = StubTutorEngine()
+    else:
+        from app.services.langgraph_engine import LangGraphTutorEngine
+
+        _engine_instance = LangGraphTutorEngine()
+    return _engine_instance

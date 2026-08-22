@@ -14,15 +14,19 @@ if/else, so it's implemented as plain sequential LangChain chains
 methods. This is a deliberate tactical choice to avoid graph-compile risk
 under hackathon time pressure.
 
-Important assumptions/placeholders (flagged for Agent 1's integration pass):
+Integration note (post-merge): this engine originally shipped with a
+self-contained placeholder knowledge graph + 5-question bank (built before
+Agent 1's real `curriculum.py` existed). That placeholder data has since been
+swapped for `app.services.curriculum`'s real 10-node graph, adaptive
+onboarding bank, and canned-lesson misconception text, so both the stub and
+real engines now speak the same node-id vocabulary and hit the same
+SKILLS.md §4/§8 demo beats (34% -> 41% confidence, gradient_descent ->
+chain_rule handoff, etc). Only the control flow (which chain fires when)
+remains Agent 2's original design.
 
-1. **Placeholder knowledge graph.** `_PLACEHOLDER_NODES` / `_PLACEHOLDER_EDGES`
-   below are a *generic* 10-node ML prereq graph and a 5-question onboarding
-   bank, built because this engine was developed without access to Agent 1's
-   real `curriculum.py`. They are intentionally self-contained (plain
-   id/label strings, no cross-imports) so swapping in the real curriculum
-   later is a data change, not a structural one.
-2. **In-memory, single-session state.** `LangGraphTutorEngine` keeps node
+Remaining assumptions/placeholders (flagged for integration awareness):
+
+1. **In-memory, single-session state.** `LangGraphTutorEngine` keeps node
    statuses, confidence score, and a lesson-content cache as instance
    attributes (`self._node_status`, `self._confidence_score`,
    `self._lesson_cache`). There is no per-user/session key anywhere in the
@@ -63,15 +67,13 @@ from app.prompts.template_pivot import (
     TEMPLATE_PIVOT_SYSTEM_PROMPT,
     TEMPLATE_PIVOT_USER_TEMPLATE,
 )
+from app.services import curriculum
 from app.schemas import (
     ChatFreetextResponse,
-    Edge,
     LessonAnswerResponse,
     LessonStartResponse,
-    Node,
     NodeStatusUpdate,
     OnboardingAnswerResponse,
-    Question,
     TemplateConfig,
 )
 
@@ -145,95 +147,6 @@ class FreetextResult(BaseModel):
         Literal["text_mcq", "interactive_slider", "code_playground"]
     ] = None
     template_config: dict = Field(default_factory=dict)
-
-
-# --- placeholder knowledge graph + onboarding bank (see module docstring --
-# --- point 1 — superseded by Agent 1's curriculum.py post-merge) ----------
-
-_PLACEHOLDER_NODES: list[tuple[str, str]] = [
-    ("loss_function", "Loss Function"),
-    ("weight_init", "Weight Initialization"),
-    ("activation_function", "Activation Functions"),
-    ("gradient_descent", "Gradient Descent"),
-    ("chain_rule", "Chain Rule"),
-    ("backprop", "Backpropagation"),
-    ("optimizer", "Optimizer"),
-    ("learning_rate", "Learning Rate"),
-    ("regularization", "Regularization"),
-    ("overfitting", "Overfitting"),
-]
-_NODE_LABELS: dict[str, str] = dict(_PLACEHOLDER_NODES)
-
-# (source is a prerequisite of target)
-_PLACEHOLDER_EDGES: list[tuple[str, str]] = [
-    ("loss_function", "gradient_descent"),
-    ("weight_init", "activation_function"),
-    ("activation_function", "backprop"),
-    ("chain_rule", "backprop"),
-    ("backprop", "gradient_descent"),
-    ("gradient_descent", "optimizer"),
-    ("optimizer", "learning_rate"),
-    ("regularization", "overfitting"),
-    ("overfitting", "learning_rate"),
-]
-
-ONBOARDING_QUESTIONS: list[Question] = [
-    Question(
-        id="q1",
-        text="What is the main goal of training a neural network?",
-        options=[
-            "Minimizing a loss function over the training data",
-            "Maximizing the number of layers",
-            "Memorizing every training example exactly",
-            "Reducing the learning rate to zero",
-        ],
-        difficulty="easy",
-    ),
-    Question(
-        id="q2",
-        text="Which of these best describes what an Optimizer does?",
-        options=[
-            "Decides how model weights are updated given the gradients",
-            "Computes the loss value directly",
-            "Randomly initializes the model weights",
-            "Chooses which activation function to use",
-        ],
-        difficulty="easy",
-    ),
-    Question(
-        id="q3",
-        text="What role does the Chain Rule play in backpropagation?",
-        options=[
-            "It propagates the error gradient backwards through layers",
-            "It sets the learning rate schedule",
-            "It initializes the weight matrices",
-            "It normalizes the input features",
-        ],
-        difficulty="medium",
-    ),
-    Question(
-        id="q4",
-        text="Your training loss has stopped decreasing. Which hyperparameter would you check first?",
-        options=[
-            "The learning rate",
-            "The variable naming convention",
-            "The number of code comments",
-            "The size of the README",
-        ],
-        difficulty="medium",
-    ),
-    Question(
-        id="q5",
-        text="What best distinguishes Overfitting from Underfitting?",
-        options=[
-            "Overfitting memorizes training data but generalizes poorly; underfitting fails to learn the training data itself",
-            "Overfitting and underfitting are the same thing",
-            "Overfitting only happens with small datasets",
-            "Underfitting means the model trained for too long",
-        ],
-        difficulty="hard",
-    ),
-]
 
 
 def _clamp(value: float, lo: float = 0.0, hi: float = 100.0) -> float:
@@ -328,9 +241,9 @@ class LangGraphTutorEngine:
             FreetextResult, method="function_calling"
         )
 
-        # in-memory single-session state — see module docstring point 2
+        # in-memory single-session state — see module docstring point 1
         self._node_status: dict[str, str] = {
-            nid: "locked" for nid, _ in _PLACEHOLDER_NODES
+            nid: "locked" for nid in curriculum.ALL_NODE_IDS
         }
         self._confidence_score: float = 10.0
         self._lesson_cache: dict[tuple[str, str], LessonContent] = {}
@@ -338,21 +251,21 @@ class LangGraphTutorEngine:
     # -- helpers ------------------------------------------------------
 
     def _prereqs_of(self, node_id: str) -> list[str]:
-        return [src for src, dst in _PLACEHOLDER_EDGES if dst == node_id]
+        return [src for src, dst in curriculum.PREREQ_EDGES if dst == node_id]
 
     def _pick_next_recommended(self, exclude_id: Optional[str] = None) -> Optional[str]:
         mastered = {
             nid for nid, status in self._node_status.items() if status == "mastered"
         }
         prereqs_of: dict[str, set[str]] = defaultdict(set)
-        for src, dst in _PLACEHOLDER_EDGES:
+        for src, dst in curriculum.PREREQ_EDGES:
             prereqs_of[dst].add(src)
-        for nid, _ in _PLACEHOLDER_NODES:
+        for nid in curriculum.ALL_NODE_IDS:
             if nid == exclude_id or nid in mastered:
                 continue
             if prereqs_of.get(nid, set()).issubset(mastered):
                 return nid
-        for nid, _ in _PLACEHOLDER_NODES:
+        for nid in curriculum.ALL_NODE_IDS:
             if nid != exclude_id and nid not in mastered:
                 return nid
         return None
@@ -385,11 +298,18 @@ class LangGraphTutorEngine:
     async def grade_onboarding_answer(
         self, question_id: str, selected_option: str, step: int, history: list
     ) -> OnboardingAnswerResponse:
-        # `step` is treated as the 1-indexed number of the question just
-        # answered (e.g. step=2 means Q2 was just answered) — see module
-        # docstring point 1; adjust here if Agent 1's real indexing differs.
-        next_question = (
-            ONBOARDING_QUESTIONS[step] if step < len(ONBOARDING_QUESTIONS) else None
+        # `step` is the 1-indexed number of the question just answered
+        # (e.g. step=2 means Q2 was just answered) — matches Agent 1's
+        # curriculum.next_onboarding_question / StubTutorEngine indexing
+        # exactly, so the two engines are drop-in swappable mid-demo.
+        # Q1-Q4 next-question routing is deterministic lookup (not an LLM
+        # call) per AGENTS_PLAN.md Phase 0 — only the post-Q5 path
+        # ordering below calls the 120b model.
+        correct = curriculum.is_answer_correct(question_id, selected_option)
+        next_question = curriculum.next_onboarding_question(step, correct)
+        confidence_score = curriculum.CONFIDENCE_BY_STEP.get(
+            min(step, curriculum.TOTAL_ONBOARDING_STEPS),
+            curriculum.CONFIDENCE_BY_STEP[curriculum.TOTAL_ONBOARDING_STEPS],
         )
 
         if step < 2:
@@ -397,37 +317,27 @@ class LangGraphTutorEngine:
                 next_question=next_question,
                 nodes=[],
                 edges=[],
-                confidence_score=_clamp(10.0 + step * 4.0),
+                confidence_score=confidence_score,
                 recommended_next_node_id=None,
             )
 
-        if step < 5:
-            # "Graph Wake-Up" beat (SKILLS.md §4 step 3): first 5 nodes
-            # revealed, 2 gap (red) + 3 locked (grey).
-            revealed = _PLACEHOLDER_NODES[:5]
-            statuses = ["gap", "gap", "locked", "locked", "locked"]
-            nodes = [
-                Node(id=nid, label=label, status=status)
-                for (nid, label), status in zip(revealed, statuses)
-            ]
-            revealed_ids = {nid for nid, _ in revealed}
-            edges = [
-                Edge(source=src, target=dst)
-                for src, dst in _PLACEHOLDER_EDGES
-                if src in revealed_ids and dst in revealed_ids
-            ]
+        if step < curriculum.TOTAL_ONBOARDING_STEPS:
+            # "Graph Wake-Up" beat (SKILLS.md §4 step 3): 2 gap (red) +
+            # 3 locked (grey) nodes revealed.
             return OnboardingAnswerResponse(
                 next_question=next_question,
-                nodes=nodes,
-                edges=edges,
-                confidence_score=_clamp(10.0 + step * 4.0),
+                nodes=curriculum.build_initial_nodes(),
+                edges=curriculum.build_initial_edges(),
+                confidence_score=confidence_score,
                 recommended_next_node_id=None,
             )
 
-        # step >= 5: onboarding complete — 120b plans the path
-        # (SKILLS.md §4 step 5).
-        nodes_summary = ", ".join(f"{nid}: {label}" for nid, label in _PLACEHOLDER_NODES)
-        edges_summary = ", ".join(f"{s}->{d}" for s, d in _PLACEHOLDER_EDGES)
+        # step >= TOTAL_ONBOARDING_STEPS: onboarding complete — 120b plans
+        # the path (SKILLS.md §4 step 5).
+        nodes_summary = ", ".join(
+            f"{nid}: {label}" for nid, label in curriculum.NODE_LABELS.items()
+        )
+        edges_summary = ", ".join(f"{s}->{d}" for s, d in curriculum.PREREQ_EDGES)
         performance_summary = (
             f"{len(history)} prior answers recorded; most recently selected "
             f"'{selected_option}' for question {question_id}."
@@ -440,30 +350,43 @@ class LangGraphTutorEngine:
                     "performance_summary": performance_summary,
                 }
             )
-            ordered = [nid for nid in plan.ordered_node_ids if nid in _NODE_LABELS]
-            for nid, _ in _PLACEHOLDER_NODES:
+            ordered = [
+                nid for nid in plan.ordered_node_ids if nid in curriculum.NODE_LABELS
+            ]
+            for nid in curriculum.ALL_NODE_IDS:
                 if nid not in ordered:
                     ordered.append(nid)
+            # Pin FIRST_RECOMMENDED_NODE_ID to the front regardless of what
+            # the LLM picked. It's a logically valid prerequisite-ordering
+            # call (e.g. "teach linear_algebra before gradient_descent"),
+            # but curriculum.LESSONS only has hand-authored misconception +
+            # slider-pivot content for gradient_descent/chain_rule — every
+            # other node falls through to a generic canned lesson. Since the
+            # recommended (blue) node is exactly what the judge clicks next
+            # (SKILLS.md §4 Phase 2), it must land on a node the script
+            # actually covers. This still lets the LLM's call shape the rest
+            # of the path, just not override the one node the demo depends
+            # on being right.
+            pinned = curriculum.FIRST_RECOMMENDED_NODE_ID
+            if pinned in ordered:
+                ordered.remove(pinned)
+            ordered.insert(0, pinned)
             confidence_delta = plan.confidence_delta
         except Exception:
-            # deterministic fallback ordering: prereq-respecting BFS-ish walk
-            ordered = [nid for nid, _ in _PLACEHOLDER_NODES]
-            confidence_delta = 10.0
+            # deterministic fallback ordering: curriculum's own scripted
+            # recommendation, guaranteed to hit the SKILLS.md demo beats.
+            ordered = [curriculum.FIRST_RECOMMENDED_NODE_ID] + [
+                nid
+                for nid in curriculum.ALL_NODE_IDS
+                if nid != curriculum.FIRST_RECOMMENDED_NODE_ID
+            ]
+            confidence_delta = confidence_score - 30.0
 
         recommended_id = ordered[0] if ordered else None
-        for i, nid in enumerate(ordered):
-            if nid == recommended_id:
-                self._node_status[nid] = "recommended"
-            elif i < 3:
-                self._node_status[nid] = "gap"
-            else:
-                self._node_status[nid] = "locked"
-
-        nodes = [
-            Node(id=nid, label=_NODE_LABELS[nid], status=self._node_status[nid])
-            for nid in ordered
-        ]
-        edges = [Edge(source=s, target=d) for s, d in _PLACEHOLDER_EDGES]
+        nodes = curriculum.build_full_nodes(recommended_id)
+        for node in nodes:
+            self._node_status[node.id] = node.status
+        edges = curriculum.ALL_EDGES
 
         self._confidence_score = _clamp(30.0 + confidence_delta)
 
@@ -476,9 +399,9 @@ class LangGraphTutorEngine:
         )
 
     async def start_lesson(self, node_id: str) -> LessonStartResponse:
-        label = _NODE_LABELS.get(node_id, node_id)
+        label = curriculum.NODE_LABELS.get(node_id, node_id)
         prereq_labels = ", ".join(
-            _NODE_LABELS.get(p, p) for p in self._prereqs_of(node_id)
+            curriculum.NODE_LABELS.get(p, p) for p in self._prereqs_of(node_id)
         ) or "(none)"
 
         try:
@@ -518,7 +441,7 @@ class LangGraphTutorEngine:
     async def grade_lesson_answer(
         self, node_id: str, question_id: str, selected_option: str
     ) -> LessonAnswerResponse:
-        label = _NODE_LABELS.get(node_id, node_id)
+        label = curriculum.NODE_LABELS.get(node_id, node_id)
         cached = self._lesson_cache.get((node_id, question_id))
 
         if cached:
@@ -557,7 +480,15 @@ class LangGraphTutorEngine:
         if grade.correct:
             self._node_status[node_id] = "mastered"
             self._confidence_score = _clamp(self._confidence_score + 7.0)
-            recommended_id = self._pick_next_recommended(exclude_id=node_id)
+            # Prefer curriculum's hand-scripted handoff (e.g.
+            # gradient_descent -> chain_rule) when this node has one — it's
+            # the exact node the SKILLS.md §4 step 10 "Next recommended"
+            # card narrates. Only fall back to generic prereq-BFS selection
+            # for nodes outside the two scripted lessons.
+            scripted_lesson = curriculum.LESSONS.get(node_id)
+            recommended_id = (
+                scripted_lesson.next_node_id if scripted_lesson else None
+            ) or self._pick_next_recommended(exclude_id=node_id)
             if recommended_id:
                 self._node_status[recommended_id] = "recommended"
             return LessonAnswerResponse(

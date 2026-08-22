@@ -41,6 +41,13 @@ class Settings(BaseSettings):
 
     cors_allow_origins: list[str] = ["http://localhost:5173"]
 
+    # Which tutor_engine implementation get_tutor_engine() returns.
+    # "langgraph" = real Groq-backed engine (default). "stub" = deterministic
+    # canned engine that guarantees hitting the exact SKILLS.md §4/§8 demo
+    # numbers with zero network dependency — flip via TUTOR_ENGINE=stub in
+    # backend/.env as a judge-day fallback if Wi-Fi/API access is unreliable.
+    tutor_engine: str = "langgraph"
+
 
 @lru_cache
 def get_settings() -> Settings:

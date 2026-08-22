@@ -3,6 +3,9 @@ __pycache__/
 *.py[codz]
 *$py.class
 
+SKILLS.md
+AGENTS_PLAN.md
+SKILLS.md
 # C extensions
 *.so
 
@@ -17,6 +20,11 @@ eggs/
 lib/
 lib64/
 parts/
+# The Python packaging `lib/` pattern above unscopedly matches any directory
+# named "lib" anywhere in this mixed Python/TS monorepo, including real
+# frontend source (frontend/src/lib/) — un-ignore it explicitly.
+!frontend/src/lib/
+!frontend/src/lib/**
 sdist/
 var/
 wheels/
@@ -146,6 +154,9 @@ activemq-data/
 
 # SageMath parsed files
 *.sage.py
+
+# macOS
+.DS_Store
 
 # Environments
 .env

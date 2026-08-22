@@ -3,3 +3,5 @@ uvicorn[standard]
 pydantic-settings
 python-dotenv
 httpx
+langchain-openai
+langchain-core
