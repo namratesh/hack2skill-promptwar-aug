@@ -47,17 +47,18 @@ Remaining assumptions/placeholders (flagged for integration awareness):
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Literal, Optional
 from uuid import uuid4
 
+from dotenv import load_dotenv
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
-
-from app.config import settings
 
 from app.prompts.freetext import FREETEXT_SYSTEM_PROMPT, FREETEXT_USER_TEMPLATE
 from app.prompts.grading import GRADING_SYSTEM_PROMPT, GRADING_USER_TEMPLATE
@@ -93,8 +94,15 @@ from app.schemas import (
 )
 
 # --- env -----------------------------------------------------------------
-GROQ_API_KEY = settings.groq_api_key
-GROQ_BASE_URL = settings.groq_base_url
+# Loaded independently of Agent 1's config.py (see AGENTS_PLAN.md Agent 2 —
+# "load these the same way ... since you're working independently of Agent
+# 1's config.py"). backend/.env is two levels up from this file
+# (backend/app/services/langgraph_engine.py -> backend/.env).
+_ENV_PATH = Path(__file__).resolve().parents[2] / ".env"
+load_dotenv(_ENV_PATH, override=False)
+
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+GROQ_BASE_URL = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 
 GRADER_MODEL = "openai/gpt-oss-20b"
 EXPLAINER_MODEL = "openai/gpt-oss-120b"

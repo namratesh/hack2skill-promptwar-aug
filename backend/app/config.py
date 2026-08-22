@@ -35,22 +35,6 @@ class Settings(BaseSettings):
     gpt_model: str = "openai/gpt-oss-120b"
     gpt_small_model: str = "openai/gpt-oss-20b"
 
-    @field_validator(
-        "groq_api_key",
-        "groq_base_url",
-        "gpt_model",
-        "gpt_small_model",
-        mode="before",
-    )
-    @classmethod
-    def strip_wrapping_quotes(cls, value: object) -> object:
-        # Docker Compose `env_file` keeps surrounding quotes as part of the
-        # value. That turns GROQ_BASE_URL into .../v1" and the Groq request
-        # into POST .../openai/v1%22/chat/completions → 404.
-        if isinstance(value, str):
-            return value.strip().strip("\"'")
-        return value
-
     # Backend-side timeout for every tutor_engine call (seconds). Keep this
     # BELOW the frontend's AbortController timeout (~4.5s per AGENTS_PLAN.md)
     # so the backend's own timeout error wins the race.
